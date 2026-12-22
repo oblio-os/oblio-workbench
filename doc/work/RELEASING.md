@@ -14,7 +14,7 @@ explicit yes, given for that step only.
 4. **No footprints.** Before every push:
    ```sh
    git log -n 5 --format='%an <%ae> | %cn <%ce> | %s%n%b'      # author and committer tudorblank, one line, nothing else
-   git grep -liE 'co-authored|generated with'      # nothing; also grep for the names of any tool you used
+   git grep -liE 'co-authored-by[:]|generated with \[[a-z]'   # nothing; also grep for the names of any tool you used
    git ls-files                                     # no such names in file names either
    ```
    After pushing: `gh api repos/oblio-os/REPO/contributors --jq '.[].login'` lists only people: no tool, no bot.

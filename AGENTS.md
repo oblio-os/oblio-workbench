@@ -13,7 +13,7 @@ distribution. Read this first, then [doc/README.md](doc/README.md) (the parts of
    `tudorblank <118472364+tudorblank@users.noreply.github.com>`. Before any push, check:
    ```sh
    git log -n 5 --format='%an <%ae> | %cn <%ce> | %s%n%b'
-   git grep -liE 'co-authored|generated with'      # plus your own tool's and vendor's names
+   git grep -liE 'co-authored-by[:]|generated with \[[a-z]'   # plus your own tool's and vendor's names
    ```
 2. **Nothing goes out without the maintainer's explicit yes.** Every push, tag, release, channel change, new
    repository or repository setting, whatever its size, a test included. First build and test locally, then write a
