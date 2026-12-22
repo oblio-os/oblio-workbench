@@ -113,7 +113,8 @@ status() {
         else printf '  %-16s not cloned (./wb setup)\n' "$r"; fi
     done
     bold "Data ($OBLIO_WB_DATA)"
-    du -sh "$OBLIO_WB_DATA" 2>/dev/null | sed 's/^/  /' || echo "  nothing yet"
+    # (some of the download cache belongs to root, written by the build container: du can't read all of it)
+    if [ -d "$OBLIO_WB_DATA" ]; then echo "  $( { du -sh "$OBLIO_WB_DATA" 2>/dev/null || true; } | cut -f1) used"; else echo "  nothing yet"; fi
     bold "VMs running"
     vms | awk '$3 == "running"' | sed 's/^/  /' || true
 }
