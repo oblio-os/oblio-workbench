@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# a fresh VM with an empty disk (or Debian's), started from the stick, waiting for a person: with-stick NAME
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -euo pipefail
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB main=$OBLIO_VM_MAIN n=$1
+mkdir -p "$lab/$n"; ln -sfn "$main/firmware" "$lab/$n/firmware"; ln -sfn "$main/ssh" "$lab/$n/ssh"
+rm -f "$lab/$n"/console.log
+# KEEP=1: the disk as it is
+if [ -z "${KEEP:-}" ]; then
+rm -f "$lab/$n"/disk.qcow2 "$lab/$n"/OVMF_VARS.fd 
+# DEBIAN=1: the disk is plain Debian's, made bigger, with its boot entry
+if [ -n "${DEBIAN:-}" ]; then
+    qemu-img create -q -f qcow2 -b "$lab/baseline.qcow2" -F qcow2 "$lab/$n/disk.qcow2" "${SIZE:-70G}"; cp "$main/OVMF_VARS.fd.baseline" "$lab/$n/OVMF_VARS.fd"
+else qemu-img create -q -f qcow2 "$lab/$n/disk.qcow2" "${SIZE:-30G}"; fi
+fi
+OBLIO_VM_USB=$lab/${STICK:-stick}/oblio.iso ./lab vm "$n" run >/dev/null </dev/null
+# AS_BUILT=1: the installer the stick carries, opened by itself; otherwise the one in the folder right now
+fresh='curl -fsS http://10.0.2.2:8098/installer.tgz | tar xz -C /usr/lib; rm -f /run/oblio-installer-started; systemctl restart getty@tty1;'
+[ -z "${AS_BUILT:-}" ] || fresh=
+timeout 60 python3 console.py "$lab/$n/console.sock" 'wait:root@oblio-stick:50' 'send:stty cols 400 -echo; '"$fresh"' echo RE""ADY\r' 'wait:READY' >/dev/null

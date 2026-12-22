@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Experiment: 0.4's snapshots on a copy of FROM (a lab VM after in-vm-series): one test.
+#   vm-more back|cut|boot NAME FROM
+#     back   start "before installing lolcat" from the boot menu, keep it with oblio-rollback; then oblio-rollback to the
+#            update before the downgrade, from the running system
+#     cut    the power goes in the middle of an update; then oblio-update
+#     boot   /boot nearly full: which snapshots can still be started
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -uo pipefail
+cd "$(dirname "$0")/.."; test=$1 n=$2 from=$3
+r() { ./lab vm "$n" ssh 'bash -s' 2>&1; }
+names() { r <<<'sudo snapper list --columns number,type,description,userdata | tail -n +3 | grep -v current | sed "s/ *│ */ | /g"'; }
+startable() { r <<<'sudo /usr/lib/oblio/snapshot-boot list | cut -f1 | paste -sd" "'; }
+./lab clone "$from" "$n" || { echo "$n: couldn't make the copy"; exit 1; }
+case $test in
+back)
+    # the menu line of "before installing lolcat", and the newest update's "before"
+    timeout 150 ./start "$n" >/dev/null
+    entry=$(r <<<'sudo /usr/lib/oblio/snapshot-boot list' | grep -n "before installing lolcat" | head -1 | cut -d: -f1)
+    upd=$(r <<<'sudo snapper --csvout --no-headers list --columns number,type,userdata' | awk -F, '$2 == "pre" && /important=yes/ { n = $1 } END { print n }')
+    echo "  menu line $entry: before installing lolcat; the newest update's before: $upd"
+    ./lab vm "$n" stop >/dev/null
+    timeout 150 ./start "$n" "$entry" >/dev/null || { echo "didn't start from the menu"; exit 1; }
+    sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$OBLIO_LAB/logs/$n.console" | grep -aoE "(before|after) [a-z][^│|]*" | head -12 | sed 's/^/  menu: /'
+    r <<<'echo "started: $(grep -o "oblio.snapshot=[0-9]*" /proc/cmdline) | lolcat there: $(command -v lolcat || echo no) | demo $(dpkg-query -Wf "\${Version}" demo)"; grep -A1 "This is snapshot" /etc/motd'
+    r <<<'sudo oblio-rollback --yes 2>&1 | tail -3'
+    ./lab vm "$n" stop >/dev/null; timeout 150 ./start "$n" >/dev/null
+    r <<<'echo "kept: root $(findmnt -no FSROOT /) | lolcat: $(command -v lolcat || echo no) | demo $(dpkg-query -Wf "\${Version}" demo)"'
+    echo "  snapshots still there:"; names | sed 's/^/    /'
+    echo "  an install after going back:"; r <<<'sudo apt-get -qq install -y cowsay >/dev/null 2>&1; sudo snapper list --columns number,description | tail -2'
+    r <<<"sudo oblio-rollback --yes $upd 2>&1 | tail -2"
+    ./lab vm "$n" stop >/dev/null; timeout 150 ./start "$n" >/dev/null
+    r <<<'echo "back to before the newest update: demo $(dpkg-query -Wf "\${Version}" demo) | cowsay: $(command -v cowsay || echo no)"; systemctl is-system-running'
+    ;;
+cut)
+    timeout 150 ./start "$n" >/dev/null
+    r <<<'cd /tmp; d=$(mktemp -d); mkdir $d/DEBIAN; printf "Package: demo\nVersion: 7\nArchitecture: all\nMaintainer: lab <lab@localhost>\nDescription: lab\n" > $d/DEBIAN/control
+          printf "#!/bin/sh\n[ ! -e /tmp/slow ] || sleep 300\n" > $d/DEBIAN/postinst; chmod 755 $d/DEBIAN/postinst; dpkg-deb --root-owner-group -b $d /var/tmp/demo_7.deb >/dev/null
+          touch /tmp/slow; sudo systemd-run --unit=slow-update apt-get install -y /var/tmp/demo_7.deb >/dev/null 2>&1; sleep 12; sync'
+    echo "  power cut while the update runs"; kill -9 "$(cat "$OBLIO_LAB/$n/qemu.pid")"; sleep 2
+    timeout 150 ./start "$n" >/dev/null || { echo "didn't start after the power cut"; exit 1; }
+    r <<<'echo "started: $(systemctl is-system-running) | dpkg --audit: $(sudo dpkg --audit | head -2 | tr "\n" " ")"'
+    names | tail -4 | sed 's/^/    /'
+    echo "  startable: $(startable)"
+    echo "  oblio-update:"; r <<<"script -qec 'sudo oblio-update' /dev/null <<< \$'y\ny\ny' | tr -d '\r' | grep -vE '^(Get|Hit|Reading|Fetched)|^ *$' | tail -6 | sed 's/^/    /'"
+    r <<<'echo "  after: demo $(dpkg-query -Wf "\${Version} \${db:Status-Abbrev}" demo) | dpkg --audit: [$(sudo dpkg --audit)]"'
+    names | tail -6 | sed 's/^/    /'
+    ./lab vm "$n" ssh 'install -m755 /dev/stdin /var/tmp/check' < snapshot-tests/in-vm-check
+    r <<<'sudo apt-get -qq install -y cowsay >/dev/null 2>&1; OLDEST_LABELLED=0 /var/tmp/check "  next install" | grep -v "has no name"'
+    ;;
+boot)
+    timeout 150 ./start "$n" >/dev/null
+    echo "  startable before: $(startable)"
+    r <<<'a=$(df -B1M --output=avail /boot | tail -1); sudo fallocate -l $((a - 90))M /boot/fill; df -h /boot | tail -1 | sed "s/^/  \/boot: /"'
+    r <<<'sudo apt-get install -y cowsay 2>&1 | grep -i "running low" | sed "s/^/  /"; sudo apt-get install -y sl 2>&1 | grep -i "running low" | sed "s/^/  /"'
+    echo "  startable now: $(startable)"
+    names | sed 's/^/    /'
+    r <<<'sudo rm /boot/fill; sudo apt-get -qq install -y figlet >/dev/null 2>&1'
+    echo "  /boot freed, one more install; startable: $(startable)"
+    ;;
+esac
+./lab vm "$n" stop >/dev/null 2>&1

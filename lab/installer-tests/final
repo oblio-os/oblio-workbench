@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# everything the installer must do, side by side: final 1 (screens), final 2 (the installed results), final 3 (answers files)
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+cd "$(dirname "$0")/.."; L=$OBLIO_LAB
+case $1 in
+1) installer-tests/all-screens > "$L/logs/f1" 2>&1; grep -E "FAILED|#####|: off|STILL|^error|xkb|XKB|nmconn|regdom" "$L/logs/f1" ;;
+2) for t in french russian wifi; do installer-tests/after-screens $t > "$L/logs/a-$t" 2>&1 & done; wait ;;
+3) bash installer-tests/round.sh plain-inst plain plainpc 'pa:ss $w\xc3\xb6rd' > "$L/logs/r-plain" 2>&1 & bash installer-tests/round.sh luks-inst luks lukspc oblio > "$L/logs/r-luks" 2>&1 & wait ;;
+esac

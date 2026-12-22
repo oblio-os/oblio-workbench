@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Experiment: everything the stick needs, from the folders as they are now: the installer's package,
+# the lab's archive with them and oblio-core's last build, and the stick.
+#   build-installer [--no-stick]
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+cd "$(dirname "$0")"; lab=$OBLIO_LAB
+image=debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+"$OBLIO_SRC"/oblio-installer/tools/deb-build > "$lab/logs/installer-build" 2>&1 || { tail -30 "$lab/logs/installer-build"; exit 1; }
+# the lab's archive: oblio-core's packages as built just now (the installer and gum go onto the stick by themselves)
+./lab archive "$OBLIO_SRC"/oblio-core/build/*.deb > "$lab/logs/archive" 2>&1 || { tail -20 "$lab/logs/archive"; exit 1; }
+[ "${1:-}" = --no-stick ] || ./build-stick > "$lab/logs/stick" 2>&1 || { tail -30 "$lab/logs/stick"; exit 1; }
+tail -2 "$lab/logs/stick"

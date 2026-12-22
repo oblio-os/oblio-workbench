@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Where everything is. Sourced by ./wb and by every script that runs on this computer (not by the ones that run inside
+# a VM or a container). Each setting can be set beforehand to put things elsewhere.
+#   OBLIO_WB_DATA   everything made or downloaded: VM disks, sticks, caches, logs (~/.local/share/oblio-workbench)
+#   OBLIO_SRC       the clones of Oblio's repositories (src/ in the workbench)
+#   OBLIO_LAB       the lab VMs, sticks and local archive ($OBLIO_WB_DATA/lab)
+#   OBLIO_VM_MAIN   the main VM: Debian's VM firmware, the ssh key every lab VM uses, plain Debian ($OBLIO_WB_DATA/vm)
+WB=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+: "${OBLIO_WB_DATA:=${XDG_DATA_HOME:-$HOME/.local/share}/oblio-workbench}"
+: "${OBLIO_SRC:=$WB/src}"
+: "${OBLIO_LAB:=$OBLIO_WB_DATA/lab}"
+: "${OBLIO_VM_MAIN:=$OBLIO_WB_DATA/vm}"
+export WB OBLIO_WB_DATA OBLIO_SRC OBLIO_LAB OBLIO_VM_MAIN
+mkdir -p "$OBLIO_LAB/logs"

@@ -1,0 +1,17 @@
+# on an installed system, as oblio: everything the installer was responsible for
+. /etc/os-release; echo "system: $PRETTY_NAME | $(mokutil --sb-state) | $(systemd-analyze 2>/dev/null | head -1 | sed 's/.*= //')"
+echo "failed: [$(systemctl --failed --no-legend)] audit: [$(sudo dpkg --audit)] state: $(systemctl is-system-running)"
+echo "host: $(hostname) / $(grep 127.0.1.1 /etc/hosts | tr '\t' ' ') | time: $(timedatectl show -p Timezone --value) $(date '+%H:%M %Z')"
+echo "locale: $(localectl status | tr -s ' ' | paste -sd' ')"; locale 2>&1 | grep -iE "cannot|LC_TIME|LC_MONETARY"
+echo "user: $(id) shell $(getent passwd oblio | cut -d: -f7) home: $(ls -A ~ | paste -sd' ') $(stat -c '%U %a' ~)"
+echo "firewall before the lab touched it: $(paste -sd' ' /run/ufw-before)"
+echo "machine-id: $(wc -c < /etc/machine-id) chars; resolv: $(grep -v '^#' /etc/resolv.conf | paste -sd' ')"
+echo "stick leftovers: [$(dpkg -l live-boot live-tools gum gdisk 2>/dev/null | grep ^ii) $(ls -d /etc/systemd/system/*getty*.d /usr/lib/live /lab.pgp /usr/sbin/policy-rc.d /usr/sbin/update-initramfs.orig* 2>/dev/null)]"
+echo "sources: $(ls /etc/apt/sources.list.d /etc/apt/sources.list 2>/dev/null | paste -sd' ')"
+lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS | cut -c1-90; findmnt -rno TARGET,OPTIONS -t btrfs | sed 's/ .*subvol=/ /'
+sudo findmnt --verify | tail -4; df -h / /boot /boot/efi | awk '{print $3,$4,$6}' | paste -sd'|'; swapon --show --noheadings
+sudo efibootmgr | grep -E "Current|Order|oblio" | cut -c1-40; sudo ls /boot/efi/EFI/BOOT /boot/efi/EFI/oblio | paste -sd' '; sudo debconf-show grub-efi-amd64 | grep removable
+sudo snapper list | cut -c1-90; echo "boot menu: $(sudo grep -E '^(menuentry|submenu)' /boot/grub/grub.cfg | cut -d"'" -f2 | paste -sd'|')"
+sudo journalctl -b -p err --no-pager -o cat | sort | uniq -c | head; systemctl is-enabled snapper-boot.timer systemd-networkd NetworkManager ufw oblio-rollback-finish 2>&1 | paste -sd' '
+[ ! -e /etc/crypttab ] || { grep -v '^#' /etc/crypttab | cut -c1-20; sudo cryptsetup luksDump /dev/vda3 | grep -E "Memory|PBKDF:|Time cost"; }
+echo "folders: $(ls ~ | paste -sd" ") | $(grep TEMPL ~/.config/user-dirs.dirs) | root: [$(sudo ls /root)]"; systemctl --user is-active oblio-home-folders; systemctl --user --failed --no-legend

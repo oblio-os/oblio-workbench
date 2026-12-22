@@ -1,0 +1,2 @@
+# on the stick: pretend there's an NVIDIA card: fakecard 2684 (RTX 4090: known) | 0fc6 (GTX 650: too old)
+rm -rf /tmp/pci; mkdir -p /tmp/pci/a; echo 0x10de > /tmp/pci/a/vendor; echo 0x030000 > /tmp/pci/a/class; echo 0x$1 > /tmp/pci/a/device

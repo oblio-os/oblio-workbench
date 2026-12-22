@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Oblio next to other systems, and on partitions made by hand: neighbours windows|debian|parts
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -uo pipefail
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB n=nb-$1
+go() { timeout 280 python3 installer-tests/person.py "$lab/$n" "$@"; }
+get='root:cd /tmp; for f in neighbour win refuse2 fakecard; do curl -fsSO http://10.0.2.2:8098/$f; done'
+serial='root:mkdir -p /mnt/etc/systemd/system/getty.target.wants; ln -s /usr/lib/systemd/system/serial-getty@.service /mnt/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service; umount /mnt; [ ! -e /dev/mapper/t ] || cryptsetup close t'
+start=('see:Keyboard layout@20' keys:ret 'see:system.s language' keys:ret 'see:Same as' keys:ret 'see:Time zone' type:bucharest sleep:.4 keys:ret 'see:/dev/vda' keys:ret 'see:How should')
+off=(keys:x,down,x,down,x,down,x,down,x,ret)
+user=('see:Not everyone needs' "${off[@]}" 'see:User name' type:oblio keys:ret "see:computer's name" keys:ret 'see:Password for oblio' type:oblio keys:ret 'see:once more' type:oblio keys:ret 'see:x ticks' keys:ret 'see:root keeps' keys:ret 'see:Ready')
+last=('see:Oblio is installed|Done!|error:@200' pic:done 'see:Restart now' keys:down,ret 'see:oblio-stick')
+again=(keys:down,ret)
+case $1 in
+windows) SIZE=80G installer-tests/with-stick "$n"
+    go "$get" 'root:bash refuse2 2>&1 | grep REFUSE' 'root:bash neighbour sum "3 4" | tee before; oblio-install --answers win 2>&1 | grep -aE "==>|rror:|warning:"; bash neighbour sum "3 4" > after; cmp before after && echo NEIGHBOUR UNCHANGED || diff before after; sgdisk -p /dev/vda | tail -8' \
+       'root:oblio-install --answers win 2>&1 | grep -a error:; mount -r /dev/vda1 /mnt; find /mnt/EFI -maxdepth 2; umount /mnt' ;;
+debian) DEBIAN=1 installer-tests/with-stick "$n"
+    go "$get" 'root:sgdisk -e /dev/vda >/dev/null; partx -u /dev/vda; udevadm settle; sgdisk -p /dev/vda | tail -4; bash neighbour sum "2" 2 > before; cat before | cut -c1-90' "${start[@]}" pic:1-use screen keys:ret 'see:Pick one with' keys:down,ret 'see:Encryption passphrase' type:oblio keys:ret 'see:once more' type:oblio keys:ret \
+       "${user[@]}" pic:2-summary keys:ret 'see:Last check' pic:3-last type:/dev/vda keys:ret "${last[@]}" 'root:bash neighbour sum "2" 2 > after; cmp before after && echo NEIGHBOUR UNCHANGED || diff before after; sgdisk -p /dev/vda | tail -5; efibootmgr | cut -c1-60' \
+       'root:printf oblio | cryptsetup open --key-file - $(lsblk -pnro NAME,PARTLABEL /dev/vda | awk "\$2 == \"Oblio\" {print \$1}") t; mount -o subvol=@ /dev/mapper/t /mnt; ls /mnt/etc/crypttab' "$serial" ;;
+parts) SIZE=40G installer-tests/with-stick "$n"
+    go "${start[@]}" screen keys:down,ret 'see:What now' pic:1-empty keys:ret 'see:gpt' pic:2-label keys:ret 'see:Free space' keys:n 'see:Partition size' keys:backspace,backspace,backspace,backspace,backspace,backspace type:512M keys:ret sleep:.5 keys:t sleep:.5 keys:home,ret 'see:EFI System' \
+       keys:down,n 'see:Partition size' keys:backspace,backspace,backspace,backspace,backspace,backspace type:2G keys:ret sleep:.5 keys:down,n 'see:Partition size' keys:ret sleep:.5 pic:3-cfdisk keys:shift-w 'see:Are you sure' type:yes keys:ret 'see:has been altered' keys:q \
+       'see:Pick the three' pic:4-three keys:ctrl-c 'see:Only the partitions you saved' keys:ret sleep:1 'see:Where Oblio goes|How should' "${again[@]}" 'see:What now' keys:ret 'see:Holds the boot' keys:ret 'see:Holds Oblio' keys:ret 'see:Oblio and your files' keys:ret \
+       'see:Pick one with' keys:down,down,ret "${user[@]}" screen keys:ret 'see:Last check' pic:5-last type:/dev/vda keys:ret 'see:Ready' keys:ret 'see:Last check' type:/dev/vda3 keys:ret "${last[@]}" 'root:mount -o subvol=@ /dev/vda3 /mnt' "$serial" ;;
+lvm) SIZE=40G installer-tests/with-stick "$n"
+    go "$get" 'root:bash neighbour lvm; lsblk /dev/vda; sed "s/=free/=erase/" win > e; oblio-install --answers e 2>&1 | grep -aE "rror:|is installed"; lsblk -o NAME,SIZE,FSTYPE,LABEL /dev/vda' \
+       'root:bash neighbour noefi; sgdisk -p /dev/vda | tail -2; sum1=$(sha256sum < /dev/vda1); oblio-install --answers win 2>&1 | grep -aE "rror:|is installed"; sgdisk -p /dev/vda | tail -6; [ "$sum1" = "$(sha256sum < /dev/vda1)" ] && echo NEIGHBOUR UNCHANGED' ;;
+replace) ln -sfn nb-windows "$lab/$n"; KEEP=1 installer-tests/with-stick "$n"
+    go "$get" 'root:bash neighbour sum "3 4" > before; p() { { cat win; echo "DISK_USE=parts EFI_PART=/dev/vda1 BOOT_PART=$1 ROOT_PART=$2"; } > e; oblio-install --answers e 2>&1 | grep -aE "rror:|is installed"; }; echo second Oblio:; p /dev/vda7 /dev/vda3; echo replaced:; p /dev/vda6 /dev/vda7; bash neighbour sum "3 4" > after; cmp before after && echo NEIGHBOUR UNCHANGED' ;;
+nvidia) installer-tests/with-stick "$n"
+    go "$get" 'root:bash fakecard 2684; pkill gum; sleep 1; pkill gum; lsmod | grep -c zram' 'keys:ctrl-c' sleep:1 keys:left,ret 'see:To start it again' 'type:OBLIO_PCI=/tmp/pci oblio-install' keys:ret "${start[@]}" keys:ret 'see:Pick one with' keys:down,down,ret \
+       'see:Not everyone needs' pic:1-parts keys:ret 'see:has an NVIDIA card' pic:2-nvidia keys:ret 'see:User name' keys:esc 'see:has an NVIDIA card' keys:ret "${user[@]:2}" screen keys:ret 'see:Last check' type:/dev/vda keys:ret \
+       'see:Restart now|error:@900' pic:3-code screen keys:down,ret 'root:free -m | head -3; cp /var/log/oblio-install.log /tmp/l; grep -aE "==>|arning|rror" /tmp/l; mokutil --list-new | grep -E "Issuer|SHA1"; mount -o subvol=@ /dev/vda3 /mnt; chroot /mnt dpkg -l | grep -cE "^ii"; ls -l /mnt/var/lib/dkms/; df -h /mnt | tail -1; grep -c . /mnt/etc/resolv.conf' "$serial" ;;
+offline) installer-tests/with-stick "$n"
+    go "$get" 'root:bash fakecard 2684; (cat win; echo DISK_USE=erase PARTS=\"printing tablets\" NVIDIA=yes) > e; nmcli -t -f DEVICE,TYPE device | awk -F: "\$2==\"ethernet\" {print \$1}" > if; nmcli device disconnect $(cat if); OBLIO_PCI=/tmp/pci oblio-install --answers e 2>&1 | grep -aE "rror:|arning:|is installed|added:"; nmcli device connect $(cat if)' \
+       'root:(until grep -q "Adding nvidia" /var/log/oblio-install.log; do sleep .2; done; sleep 6; nmcli device disconnect $(cat if)) & OBLIO_PCI=/tmp/pci oblio-install --answers e 2>&1 | grep -aE "rror:|arning:|is installed|added:"' 'root:mount -o subvol=@ /dev/vda3 /mnt; chroot /mnt dpkg --audit; chroot /mnt dpkg -l | grep -cE "^ii"; ls /mnt/etc/resolv.conf; umount /mnt' ;;
+nobuild) OBLIO_VM_MEM=4G installer-tests/with-stick "$n"
+    go "$get" 'root:bash fakecard 2684; (cat win; echo DISK_USE=erase PARTS=devtools NVIDIA=yes) > e; (while :; do pkill -9 cc1; sleep .3; done) & k=$!; OBLIO_PCI=/tmp/pci oblio-install --answers e 2>&1 | grep -aE "rror:|arning:|is installed|added:|code"; kill $k' \
+       'root:mount -o subvol=@ /dev/vda3 /mnt; chroot /mnt dpkg --audit; chroot /mnt dpkg -l | grep nvidia; chroot /mnt dpkg -l | grep -cE "^ii"; ls /mnt/etc/modprobe.d; mokutil --list-new; umount /mnt' ;;
+old*) # a stick from months ago (STICK=stick-20260615): with parts and NVIDIA from today's archive, parts only, or nothing
+    case $1 in old-nv) c='PARTS="printing firmware-updates controllers tablets devtools" NVIDIA=yes' ;; old-parts) c='PARTS="printing devtools"' ;; *) c= ;; esac
+    installer-tests/with-stick "$n"
+    go "$get" "root:bash fakecard 2684; (cat win; echo 'DISK_USE=erase $c') > e; . ./win; uname -r; OBLIO_PCI=/tmp/pci oblio-install --answers e 2>&1 | grep -aE 'rror:|arning:|is installed|added:|gives|code'" \
+       'root:grep -vaE "==>" /var/log/oblio-install.log | tail -25 | cut -c1-150; mount -o subvol=@ /dev/vda3 /mnt; ls /mnt/lib/modules; chroot /mnt dpkg --audit; chroot /mnt dpkg -l | grep -cE "^ii"' "$serial" ;;
+esac
+go 'root:systemctl poweroff --no-block' >/dev/null & for _ in $(seq 25); do kill -0 "$(cat "$lab/$n/qemu.pid" 2>/dev/null)" 2>/dev/null || { echo "$n: off"; exit; }; sleep 1; done; echo "$n: STILL ON"

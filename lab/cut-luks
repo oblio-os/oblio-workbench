@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Experiment: the emergency case. An encrypted machine that doesn't start (bad-update), started from its snapshot (menu
+# line 2); power cut before command K of "oblio-rollback --yes"; then as a person would: try normally, else menu line 2,
+# oblio-rollback, restart.    cut-luks K     (K=0: no cut, print the steps)
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+cd "$(dirname "$0")"; lab=$OBLIO_LAB; k=$1 n=luks-cut$1
+state='echo "running=$(uname -r | cut -d+ -f1) bad-update=$(dpkg-query -W bad-update 2>/dev/null | wc -l) note=$(sudo test -e /boot/snapshots/rollback && echo yes || echo no) failed=$(systemctl --failed --no-legend | wc -l) leftovers=$(sudo find /boot -name "*oblio-new*" -o -name "rollback.new" | wc -l) home=$(cat ~/note | wc -l) bootsame=$(s=$(sudo /usr/lib/oblio/snapshot-boot list | sed -n 2p | cut -f1); sudo sh -c "for f in /boot/snapshots/$s/*-*; do cmp -s \$f /boot/\${f##*/} || echo differs; done" | wc -l) $(grep -o "oblio.snapshot=.*" /proc/cmdline)"'
+id() { timeout 6 ./lab vm $n ssh cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+{
+./lab clone luks-b2 $n; timeout 100 ./start $n 2 || { echo "K=$k could not start"; exit 1; }
+old=$(id); ./lab vm $n ssh 'cat >/tmp/cut.sh' < cut.sh
+if [ $k = 0 ]; then ./lab vm $n ssh 'sudo env BASH_ENV=/tmp/cut.sh CUTLOG=/tmp/log bash /usr/bin/oblio-rollback --yes >/dev/null; cat /tmp/log'
+else
+ timeout 10 ./lab vm $n ssh "sudo systemd-run -q --setenv=BASH_ENV=/tmp/cut.sh --setenv=CUT=$k bash /usr/bin/oblio-rollback --yes"
+ timeout 45 python3 console.py $lab/$n/console.sock 'wait:unlock disk:40' 'sleep:0.5' 'send:oblio\r' >/dev/null
+ ok=; for i in $(seq 15); do b=$(id); [ -n "$b" ] && [ "$b" != "$old" ] && { ok=1; break; }; sleep 1; done
+ if [ -n "$ok" ]; then sleep 5; echo "K=$k default-start $(timeout 20 ./lab vm $n ssh "$state")"
+ else
+  kill $(cat $lab/$n/qemu.pid); sleep 1; timeout 100 ./start $n 2 || { echo "K=$k MENU-START-FAILED"; exit 1; }
+  sleep 4; echo "K=$k default-start NO; snapshot: $(timeout 20 ./lab vm $n ssh "$state")"
+  timeout 30 ./lab vm $n ssh 'oblio-rollback --yes 2>&1 | tail -1'; timeout 60 ./lab vm $n stop >/dev/null; timeout 60 ./start $n
+  sleep 3; echo "K=$k after-finishing $(timeout 20 ./lab vm $n ssh "$state")"
+ fi
+fi
+kill $(cat $lab/$n/qemu.pid); sleep 1; rm -rf "$lab/$n"
+} > $lab/cuts/luks-$k 2>&1

@@ -1,0 +1,17 @@
+# on the stick, as root: the rest of the disk. neighbour windows|full|mbr|lvm|efifull makes one; neighbour sum: what must not change
+d=/dev/vda
+efi_files() { mkdir -p /run/e; mount -o ro ${d}1 /run/e; (cd /run/e; find . -type f ! -path './EFI/oblio/*' -exec sha256sum {} + | sort -k2); umount /run/e; }
+case $1 in
+windows|efifull|full)
+    wipefs -qaf $d; sgdisk --zap-all $d >/dev/null; end=-1G; big=+20G; [ $1 != full ] || big=-5G
+    sgdisk -n 1:0:+100M -t 1:ef00 -c 1:"EFI system partition" -n 2:0:+16M -t 2:0c01 -n 3:0:$big -t 3:0700 -c 3:"Basic data partition" -n 4:$end:0 -t 4:2700 $d >/dev/null
+    udevadm settle; mkfs.vfat -F 32 -n SYSTEM ${d}1 >/dev/null; mkfs.ntfs -Qq -L Windows ${d}3; mkfs.ntfs -Qq ${d}4
+    mkdir -p /run/e; mount ${d}1 /run/e; mkdir -p /run/e/EFI/{Microsoft/Boot,BOOT}; head -c 1600000 /dev/urandom > /run/e/EFI/Microsoft/Boot/bootmgfw.efi; head -c 28672 /dev/urandom > /run/e/EFI/Microsoft/Boot/BCD   # every real Windows has both (os-prober looks for both)
+    cp /run/e/EFI/Microsoft/Boot/bootmgfw.efi /run/e/EFI/BOOT/BOOTX64.EFI; [ $1 != efifull ] || head -c 78M /dev/urandom > /run/e/EFI/Microsoft/big; umount /run/e
+    mount -t ntfs-3g ${d}3 /run/e; head -c 50M /dev/urandom > /run/e/pagefile.sys; mkdir /run/e/Users; umount /run/e ;;
+mbr) wipefs -qaf $d; sgdisk --zap-all $d >/dev/null; printf 'label: dos\nsize=5G,type=7\n' | sfdisk -q $d ;;
+lvm) wipefs -qaf $d; sgdisk --zap-all $d >/dev/null; sgdisk -n 1:0:+500M -t 1:ef00 -n 2:0:0 -t 2:8e00 $d >/dev/null; udevadm settle
+    pvcreate -qqy ${d}2; vgcreate -qq vg ${d}2; lvcreate -qqy -L 5G -n root vg; mkfs.ext4 -qF /dev/vg/root; vgchange -qq -ay ;;
+noefi) wipefs -qaf $d; sgdisk --zap-all $d >/dev/null; sgdisk -n 1:0:+8G -n 2:+30G:0 $d >/dev/null; udevadm settle; mkfs.ext4 -qF ${d}1 ;;
+sum) efi_files; for p in $2; do echo "$(sha256sum < $d$p) $p"; done; sgdisk -p $d | awk '$1 ~ /^[0-9]+$/ {print $1, $2, $3, $6}' | head -${3:-4} ;;
+esac

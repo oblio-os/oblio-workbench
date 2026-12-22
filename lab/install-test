@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Experiment: installs Oblio from the stick onto an empty VM disk, then starts that disk on its own.
+#   install-test NAME ANSWERS      ANSWERS: a file in lab/install/; NAME starting with luks types the passphrase
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+cd "$(dirname "$0")"; lab=$OBLIO_LAB; n=$1 main=$OBLIO_VM_MAIN
+web=$lab/web; mkdir -p "$web" "$lab/$n"
+tar -C "$OBLIO_SRC" --exclude=oblio-installer/build --exclude=oblio-installer/.git -czf "$web/installer.tgz" oblio-installer; cp install/* "$web/"; cp "$main/ssh/id_ed25519.pub" "$web/key.pub"
+curl -s -o /dev/null http://127.0.0.1:8098/ || { setsid python3 -m http.server -b 127.0.0.1 -d "$web" 8098 >/dev/null 2>&1 & sleep 1; }
+ln -sfn "$main/firmware" "$lab/$n/firmware"; ln -sfn "$main/ssh" "$lab/$n/ssh"
+rm -f "$lab/$n"/disk.qcow2 "$lab/$n"/OVMF_VARS.fd; qemu-img create -q -f qcow2 "$lab/$n/disk.qcow2" "${SIZE:-30G}"
+OBLIO_VM_USB=${STICK:-$lab/stick/oblio.iso} ./lab vm "$n" run >/dev/null </dev/null
+timeout 300 python3 console.py "$lab/$n/console.sock" 'wait:root@oblio-stick:90' 'sleep:1' \
+    "send:stty cols 180; cd /tmp; until curl -fsS http://10.0.2.2:8098/installer.tgz | tar xz; do sleep 1; done; curl -fsSO http://10.0.2.2:8098/$2; time oblio-installer/oblio-install --answers $2; echo ENG\"\"INE=\$?\\r" \
+    'wait:ENGINE=[0-9]+:400' 'sleep:1' 'send:poweroff\r' 'sleep:4' > "$lab/logs/$n.install" 2>&1 || { tail -30 "$lab/logs/$n.install"; echo "FAILED"; }
+tr -d '\r' < "$lab/$n/console.log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | grep -aE "^==>|error|rror:|warning|ENGINE=|^real" | tail -40
+for _ in $(seq 20); do kill -0 "$(cat "$lab/$n/qemu.pid" 2>/dev/null)" 2>/dev/null || break; sleep 1; done
+grep -qa "ENGINE=0" "$lab/$n/console.log"

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Experiment (not shipped): the installer's ISO as oblio-installer/iso/build makes it, with the lab's extras: its own
+# archive (Oblio's packages just built), and a serial console for the tests.
+#   build-stick                 -> $OBLIO_LAB/stick/oblio.iso
+#   OLD=20260615 build-stick    with Debian as it was that day -> stick-20260615/
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); lab=$OBLIO_LAB; out=$lab/stick${OLD:+-$OLD}
+mkdir -p "$out"
+python3 -m http.server -b 127.0.0.1 -d "$lab/archive/public" 8099 >/dev/null 2>&1 & web=$!
+trap 'kill $web' EXIT
+day=; [ -z "${OLD:-}" ] || day=${OLD:0:4}-${OLD:4:2}-${OLD:6:2}
+OBLIO_ISO_ARCHIVE=http://127.0.0.1:8099/ OBLIO_ISO_ARCHIVE_KEY=$lab/archive/lab.pgp OBLIO_ISO_SERIAL=1 OBLIO_ISO_DAY=$day \
+    OBLIO_ISO_CACHE=$lab/iso-cache OBLIO_ISO_OUT=$out "$OBLIO_SRC/oblio-installer/iso/build"
+iso=$(ls -t "$out"/oblio-installer-*-amd64.iso | head -1)
+ln -sfn "$(basename "$iso")" "$out/oblio.iso"; ln -sfn "$(basename "${iso%.iso}").packages" "$out/packages"
+ls -lhL "$out/oblio.iso"

@@ -1,0 +1,10 @@
+#!/bin/bash
+# wrong choices: each must be refused, and the disk must stay as it was
+cd /tmp; sum() { (sgdisk -p /dev/vda; blkid /dev/vda*; head -c 600M /dev/vda | sha256sum) 2>&1 | sha256sum; }
+before=$(sum); [ "$before" = "$(sum)" ] || echo "REFUSE sum unstable"
+try() { { cat /tmp/plain; echo "$2"; } > /tmp/a; oblio-installer/oblio-install --answers /tmp/a > /tmp/o 2>&1; rc=$?; echo "REFUSE $1: rc=$rc $(grep -a error: /tmp/o | head -1 | sed 's/\x1b\[[0-9;]*m//g')"; }
+try "the stick itself" DISK=/dev/sda; try "not there" DISK=/dev/nope; try "a partition" DISK=/dev/vda1; try "DVD" DISK=/dev/sr0
+try "system user name" USERNAME=daemon; try "bad name" USERNAME=Anna; try "no password" USER_PASS=; try "encryption not chosen" ENCRYPT=
+try "no passphrase" ENCRYPT=yes; try "bad layout" KEYBOARD=xx; try "bad variant" KEYBOARD_VARIANT=zz; try "bad language" LOCALE=xx_XX.UTF-8; try "bad zone" TIMEZONE=Mars/Base; try "folder zone" TIMEZONE=Europe; try "bad host" HOST_NAME=-x
+mkdir -p /m; mount -o ro,noload /dev/vda2 /m; try "disk in use" X=1; umount /m
+[ "$before" = "$(sum)" ] && echo "REFUSE disk untouched" || echo "REFUSE DISK CHANGED"

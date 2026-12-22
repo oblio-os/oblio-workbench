@@ -1,0 +1,10 @@
+# on the stick, as root: a Wi-Fi network made of nothing (two simulated cards), name "Lab: Net", password rightpass; no cable
+modprobe mac80211_hwsim radios=2; sleep 2
+phy=$(ls /sys/class/ieee80211 | tail -1); dev=$(ls /sys/class/ieee80211/$phy/device/net)
+ip netns add ap; iw phy $phy set netns name ap; ip -n ap link set lo up; ip -n ap link set $dev up; ip -n ap addr add 10.9.0.1/24 dev $dev
+printf 'network={\n ssid="Lab: Net"\n mode=2\n frequency=2437\n key_mgmt=WPA-PSK\n proto=RSN\n pairwise=CCMP\n psk="rightpass"\n}\n' > /tmp/ap.conf
+ip netns exec ap wpa_supplicant -B -i $dev -c /tmp/ap.conf >/dev/null
+ip netns exec ap dnsmasq -i $dev --bind-interfaces --dhcp-range=10.9.0.10,10.9.0.50 --port=0 --pid-file=/tmp/d.pid --dhcp-leasefile=/tmp/d.l
+ip netns exec ap python3 -m http.server -d /run/live 8000 >/dev/null 2>&1 &
+for c in $(nmcli -t -f DEVICE,TYPE device | awk -F: '$2 == "ethernet" {print $1}'); do nmcli device disconnect $c; done
+nmcli -t device

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# An older Oblio updates to the packages in the lab's archive, as a user would, starts again, and (on Oblio's disk layout)
+# goes back and updates once more:  update NAME FROM     FROM: a lab VM, or 0.1 (Debian with that release's packages)
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -uo pipefail
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB main=$OBLIO_VM_MAIN n=$1
+r() { ./lab vm "$n" ssh 'bash -s' 2>&1; }
+restart() { ./lab vm "$n" stop >/dev/null; timeout 150 ./start "$n" >/dev/null; }
+state() { r <<'S'
+. /etc/os-release; echo "  now: $PRETTY_NAME (ID=$ID) | $(dpkg-query -Wf '${Package} ${Version}, ' 'oblio-*' 2>/dev/null)"
+echo "  running: $(systemctl is-system-running --wait) failed [$(systemctl --failed --no-legend)$(systemctl --user --failed --no-legend)] audit [$(sudo dpkg --audit)] left configs [$(sudo find /etc -name '*.dpkg-*' -o -name '*.ucf-*' | paste -sd' ')] kernel $(uname -r) ufw $(systemctl is-active ufw) $(mokutil --sb-state)"
+echo "  home: $(ls ~ | paste -sd' ') | notes: $(cat ~/Documents/mine ~/mine 2>/dev/null | paste -sd' ') | mine: $(grep -c 'set my' /etc/nanorc) | menu: $(sudo grep -E '^(menuentry|submenu)' /boot/grub/grub.cfg | cut -d"'" -f2 | paste -sd'|')"
+S
+}
+update() { r <<'S'
+sudo sed 's/8099/8097/' /tmp/lab-source > /tmp/ls; sudo sh /tmp/ls
+out=$(script -qec "sudo oblio-update" /dev/null <<< $'y\ny\ny' | tr -d '\r'); echo "$out" | grep -vE "^(Get|Selecting|Preparing|Unpacking|Setting up|\(Reading|Processing|Hit|Fetched)|[0-9]+%|^ *$" | cut -c1-150 | sed 's/^/  | /' | head -60
+echo "  questions asked by packages: $(grep -cE 'Configuration file|What would you like' <<< "$out")"
+S
+}
+if [ "$2" = 0.1 ]; then
+    mkdir -p "$lab/$n"; ln -sfn "$main/firmware" "$lab/$n/firmware"; ln -sfn "$main/ssh" "$lab/$n/ssh"; rm -f "$lab/$n"/{disk.qcow2,console.log}
+    qemu-img create -q -f qcow2 -b "$lab/baseline.qcow2" -F qcow2 "$lab/$n/disk.qcow2"; cp "$main/OVMF_VARS.fd.baseline" "$lab/$n/OVMF_VARS.fd"
+else ./lab clone "$2" "$n"; fi
+timeout 150 ./start "$n" >/dev/null
+tar -C . -cf - lab-source -C "$lab/archive" lab.pgp -C "$lab" r01 | ./lab vm "$n" ssh 'tar -C /tmp -xf -; sudo install -m644 /tmp/lab.pgp /etc/apt/lab.pgp'
+[ "$2" != 0.1 ] || r <<< 'sudo apt-get -qq update; sudo DEBIAN_FRONTEND=noninteractive apt-get -qq -y install /tmp/r01/*.deb >/tmp/log 2>&1 || tail -5 /tmp/log'
+r <<< 'mkdir -p ~/Documents ~/Templates; echo kept > ~/Documents/mine; echo "# set my" | sudo tee -a /etc/nanorc >/dev/null; sudo sync'
+echo "BEFORE"; state; echo "UPDATE"; update; restart; echo "AFTER"; state
+if r <<< 'findmnt -no FSROOT /' | grep -qx /@; then
+    echo "BACK"; r <<< 'echo "after the update" > ~/mine; sudo snapper list | cut -c1-110 | tail -4; sudo oblio-rollback --yes $(sudo snapper --machine-readable csv list --columns number,type | grep ,pre | tail -1 | cut -d, -f1) 2>&1 | tail -3; sudo sync'; restart; state
+    echo "AGAIN"; update | tail -4; restart; state
+fi
+./lab vm "$n" stop

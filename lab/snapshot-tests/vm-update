@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Experiment: a copy of lab VM FROM updates to the lab archive's packages with oblio-update (or COMMAND), then the checks.
+#   vm-update NAME FROM [COMMAND]       the lab archive served on 8097 (python3 -m http.server -d .../archive/public 8097)
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -uo pipefail
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB n=$1 from=$2 cmd=${3:-sudo oblio-update}
+r() { ./lab vm "$n" ssh 'bash -s' 2>&1; }
+./lab clone "$from" "$n" || { echo "$n: couldn't make the copy"; exit 1; }; timeout 150 ./start "$n" >/dev/null || { echo "$n: didn't start"; exit 1; }
+tar -C . -cf - lab-source snapshot-tests/in-vm-check -C "$lab/archive" lab.pgp | ./lab vm "$n" ssh 'tar -C /tmp -xf -; sudo install -m644 /tmp/lab.pgp /etc/apt/lab.pgp; sed "s/8099/8097/" /tmp/lab-source > /tmp/ls; sudo sh /tmp/ls >/dev/null 2>&1; install -m755 /tmp/snapshot-tests/in-vm-check /tmp/check'
+# the lab archive must be what apt sees, or the test would quietly update from the real archive
+cand=$(r <<<'apt-cache policy oblio-core | sed -n "s/^ *Candidate: //p"')
+[ -z "${EXPECT:-}" ] || [ "$cand" = "$EXPECT" ] || { echo "$n: apt would install oblio-core $cand, not $EXPECT: is the lab archive served on 8097?"; ./lab vm "$n" stop >/dev/null 2>&1; exit 1; }
+[ -z "${PREP:-}" ] || r <<<"$PREP"
+r <<<'echo "before: oblio-core $(dpkg-query -Wf "\${Version}" oblio-core), $(sudo grep ^NUMBER_LIMIT= /etc/snapper/configs/root)"; sudo snapper list --columns number,type,pre-number,description,userdata | tail -n +3'
+echo "== $cmd"
+r <<<"script -qec '$cmd' /dev/null <<< \$'y\ny\ny' | tr -d '\r' | grep -E 'undo|Restart|rror|WARN|snapshot' | head"
+r <<<'echo "after: oblio-core $(dpkg-query -Wf "\${Version}" oblio-core), $(sudo grep ^NUMBER_LIMIT= /etc/snapper/configs/root), upower $(systemctl is-active upower), $(sudo grep "submenu" /boot/grub/grub.cfg)"; sudo snapper list --columns number,type,pre-number,description,userdata | tail -n +3; OLDEST_LABELLED=${OLD:-0} /tmp/check "after the update"'

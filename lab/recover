@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Experiment: a machine broken by bad-update: boot menu -> snapshot -> oblio-rollback -> normal start, checking each.
+#   recover NAME       (NAME: a stopped lab VM)
+cd "$(dirname "$0")"; b=$1
+echo "### boot menu, 2nd line (before the bad update)"; timeout 90 ./start $b 2 || exit 1
+timeout 60 ./lab vm $b ssh 'cat /etc/motd | tail -9; systemctl --failed --no-legend; mokutil --sb-state; ip -br a | tail -1; findmnt -no FSTYPE,OPTIONS / | cut -c1-60; findmnt -no OPTIONS /boot /boot/efi | cut -c1-30; ls /etc/after-update; echo scribble | sudo tee /etc/scribble; oblio-update; sudo apt-get install -y sl 2>&1 | tail -4; sudo update-grub 2>&1 | tail -2; echo n | oblio-rollback; echo "--- go"; printf "y\nn\n" | oblio-rollback; echo rc $?; oblio-rollback; sudo ls /boot/snapshots; findmnt -no OPTIONS /boot'
+./lab vm $b stop; echo "### normal start"; timeout 60 ./start $b || exit 1
+timeout 60 ./lab vm $b ssh 'cat /proc/cmdline; findmnt -no SOURCE /; systemctl --failed --no-legend; mokutil --sb-state; ls /etc/after-update /etc/scribble; dpkg -l bad-update | tail -1; cat note; dpkg --audit; sudo apt-get -qq install -y sl >/dev/null 2>&1; echo "apt $?"; sudo snapper list | tail -6; sudo ls /boot/snapshots /boot; sudo btrfs subvolume list / | grep -c replaced'

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Experiment: a VM more like a laptop: no serial port, an NVMe disk, Intel's network card, the stick on USB.
+#   laptop NAME STICK-IMAGE|none     (an empty disk the first time; pictures and keys through NAME/monitor.sock)
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+lab=$OBLIO_LAB; d=$lab/$1; fw=$OBLIO_VM_MAIN/firmware; mkdir -p "$d"
+[ -f "$d/disk.qcow2" ] || qemu-img create -q -f qcow2 "$d/disk.qcow2" 60G
+[ -f "$d/OVMF_VARS.fd" ] || install -m644 "$fw/OVMF_VARS_4M.ms.fd" "$d/OVMF_VARS.fd"
+usb=(); [ "$2" = none ] || usb=(-drive "if=none,id=stick,file=$2,format=raw,snapshot=on" -device usb-storage,bus=x.0,drive=stick,removable=on,bootindex=0)
+exec qemu-system-x86_64 -enable-kvm -machine q35,smm=on -cpu host -smp 4 -m "${MEM:-4G}" -global driver=cfi.pflash01,property=secure,value=on \
+    -drive "if=pflash,format=raw,readonly=on,file=$fw/OVMF_CODE_4M$([ -n "${NOSB:-}" ] || echo .secboot).fd" -drive "if=pflash,format=raw,file=$d/OVMF_VARS.fd" \
+    -drive "if=none,id=disk,file=$d/disk.qcow2,format=qcow2,cache=unsafe" -device nvme,drive=disk,serial=lab1,bootindex=1 \
+    -nic user,model=e1000e -device qemu-xhci,id=x "${usb[@]}" -device intel-hda -device hda-duplex -vga std -display none -serial none -parallel none \
+    -monitor "unix:$d/monitor.sock,server,nowait" -pidfile "$d/qemu.pid" -daemonize

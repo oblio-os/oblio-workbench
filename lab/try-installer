@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# The installer in a window, on an empty VM disk, to click through by hand. Nothing on this computer is touched.
+#   try-installer            starts the USB stick with a fresh, empty disk
+#   try-installer installed  starts what was installed, as if the stick was taken out
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+cd "$(dirname "$0")"; main=$OBLIO_VM_MAIN lab=$OBLIO_LAB
+export OBLIO_VM_DIR=$lab/try OBLIO_VM_SSH_PORT=2290 OBLIO_VM_CACHE=unsafe OBLIO_VM_MEM=${OBLIO_VM_MEM:-4G}
+mkdir -p "$OBLIO_VM_DIR"; ln -sfn "$main/firmware" "$OBLIO_VM_DIR/firmware"; ln -sfn "$main/ssh" "$OBLIO_VM_DIR/ssh"
+if [ "${1:-}" != installed ]; then
+    ! { [ -f "$OBLIO_VM_DIR/qemu.pid" ] && kill -0 "$(cat "$OBLIO_VM_DIR/qemu.pid")" 2>/dev/null; } || { echo "it's already open" >&2; exit 1; }
+    rm -f "$OBLIO_VM_DIR/disk.qcow2" "$OBLIO_VM_DIR/OVMF_VARS.fd"
+    qemu-img create -q -f qcow2 "$OBLIO_VM_DIR/disk.qcow2" 30G
+    export OBLIO_VM_USB=$lab/stick/oblio.iso
+    echo 'When it is done: pick "Stay on the stick", close the window, then run: try-installer installed'
+fi
+exec ../vm/oblio-vm run

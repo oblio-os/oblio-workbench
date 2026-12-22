@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Experiment (not shipped): the lab VMs, each its own disk and ssh port, next to the test VM.
+#   lab archive DEB...         a local copy of Oblio's archive holding these packages, signed with a throwaway key, at
+#                              http://10.0.2.2:8099 for the VMs; lab serve runs the web server
+#   lab build NAME plain|luks  build NAME's disk with build-disk, in a throwaway copy of the VM state baseline
+#   lab clone NAME NEW         NEW: a VM whose disk starts as NAME's (stopped) and keeps its changes to itself
+#   lab vm NAME ARGS...        oblio-vm ARGS on that VM (run, ssh, exec, stop, save, restore)
+#   lab con NAME STEP...       drive its serial console: see console.py
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); main=$OBLIO_VM_MAIN; lab=$OBLIO_LAB
+vmtool=$here/../vm/oblio-vm
+vm() {
+    local n=$1; shift
+    OBLIO_VM_DIR=$lab/$n OBLIO_VM_SSH_PORT=$((2300 + $(cksum <<<"$n" | cut -d' ' -f1) % 500)) OBLIO_VM_HEADLESS=1 OBLIO_VM_CACHE=unsafe "$vmtool" "$@"
+}
+mkvm() { mkdir -p "$lab/$1"; ln -sfn "$main/firmware" "$lab/$1/firmware"; ln -sfn "$main/ssh" "$lab/$1/ssh"; }
+up() { local i; for i in $(seq 60); do vm "$1" ssh true 2>/dev/null && return; sleep 1; done; echo "$1: no ssh after 60 tries" >&2; return 1; }
+case $1 in
+build)
+    n=$2; b=$lab/builder-$n
+    for d in "$lab/$n" "$b"; do
+        [ ! -f "$d/qemu.pid" ] || ! kill -0 "$(cat "$d/qemu.pid")" 2>/dev/null || { echo "${d##*/} is running: stop it first" >&2; exit 1; }
+    done
+    mkvm "$n"; mkvm "builder-$n"
+    [ -f "$lab/baseline.qcow2" ] || qemu-img convert -O qcow2 -l baseline "$main/disk.qcow2" "$lab/baseline.qcow2"
+    rm -f "$lab/$n"/disk.qcow2 "$lab/$n"/OVMF_VARS.fd* "$b"/disk.qcow2
+    qemu-img create -q -f qcow2 "$lab/$n/disk.qcow2" 20G
+    qemu-img create -q -f qcow2 -b "$lab/baseline.qcow2" -F qcow2 "$b/disk.qcow2"
+    cp "$main/OVMF_VARS.fd.baseline" "$b/OVMF_VARS.fd"
+    OBLIO_VM_EXTRA_DISK=$lab/$n/disk.qcow2 vm "builder-$n" run; up "builder-$n"
+    tar -C "$here" -cf - build-disk lab-source -C "$lab/archive" lab.pgp | vm "builder-$n" ssh "tar -C /tmp -xf -"
+    st=0; vm "builder-$n" ssh "sudo bash /tmp/build-disk /dev/vdb $3" || st=$?
+    vm "builder-$n" stop; rm -rf "$b"; exit $st ;;
+clone)
+    [ ! -f "$lab/$3/qemu.pid" ] || ! kill -0 "$(cat "$lab/$3/qemu.pid")" 2>/dev/null || { echo "$3 is running: stop it first" >&2; exit 1; }
+    mkvm "$3"; rm -f "$lab/$3"/disk.qcow2 "$lab/$3"/console.log
+    qemu-img create -q -f qcow2 -b "$lab/$2/disk.qcow2" -F qcow2 "$lab/$3/disk.qcow2"
+    cp "$lab/$2/OVMF_VARS.fd" "$lab/$3/OVMF_VARS.fd" ;;
+archive)
+    shift; a=$lab/archive; mkdir -p "$a/repo"
+    rsync -a --delete --exclude=.git --exclude=public --exclude=work "$OBLIO_SRC/oblio-archive/" "$a/repo/"
+    if [ ! -f "$a/lab.pgp" ]; then
+        export GNUPGHOME=$a/gpg; mkdir -m 700 "$GNUPGHOME"; g=(gpg --batch -q --pinentry-mode loopback --passphrase '')
+        "${g[@]}" --quick-gen-key "Lab throwaway" ed25519 cert 1y
+        f=$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+        "${g[@]}" --quick-add-key "$f" ed25519 sign 1y
+        gpg --batch --export "$f" > "$a/lab.pgp"; gpg --batch --armor --export-secret-subkeys "$f" > "$a/lab-sub.asc"
+        gpgconf --kill all
+    fi
+    mkdir -p "$a/repo/cache"; cp "$a/lab.pgp" "$a/lab-sub.asc" "$a/repo/"; : > "$a/repo/channels/oblio-dev"
+    grep '^#' "$OBLIO_SRC/oblio-archive/installers" > "$a/repo/installers"     # the real installer releases: not the lab's
+    for d in "$@"; do
+        cp "$d" "$a/repo/cache/"; src=$(bsdtar -xOf "$d" 'control.tar*' | bsdtar -xOf - ./control)
+        p=$(sed -n 's/^Package: //p' <<<"$src"); v=$(sed -n 's/^Version: //p' <<<"$src"); o=$(sed -n 's/^Source: \([^ ]*\).*/\1/p' <<<"$src")
+        echo "${o:-$p} $v ${d##*/} $(sha256sum < "$d" | cut -d' ' -f1)" >> "$a/repo/channels/oblio-dev"
+    done
+    "$a/repo/tools/in-container" bash -c 'tools/build-archive && OBLIO_KEYRING=lab.pgp tools/sign-archive lab-sub.asc && OBLIO_KEYRING=lab.pgp tools/check-archive'
+    rsync -a --delete --delay-updates "$a/repo/public/" "$a/public/" ;;
+serve) exec python3 -m http.server -b 127.0.0.1 -d "$lab/archive/public" 8099 ;;
+up)  up "$2" ;;
+vm)  shift; vm "$@" ;;
+con) n=$2; shift 2; exec python3 "$here/console.py" "$lab/$n/console.sock" "$@" ;;
+esac

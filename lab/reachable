@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# After install-test: starts the new VM once, logs in on its console with the answers file's user and password, and
+# lets the lab's ssh in (install/prep: Oblio itself has no ssh server). Then powers it off.
+#   reachable NAME ANSWERS
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+cd "$(dirname "$0")"; n=$1 answers=install/$2
+# the answers file is shell assignments: read them in a subshell, so nothing else in it can touch this script
+user='' pass='' enc='' luks=''
+eval "$(bash -c 'set -a; . "$1"; printf "user=%q pass=%q enc=%q luks=%q\n" "${USERNAME:-}" "${USER_PASS:-}" "${ENCRYPT:-no}" "${LUKS_PASS:-}"' _ "$answers")"
+[ "$user" = oblio ] || { echo "$n: the lab's ssh expects the user oblio, and $2 makes $user: start it by hand (./wb vm $n run)"; exit 0; }
+./lab vm "$n" run </dev/null >/dev/null
+con() { timeout "$1" python3 console.py "$OBLIO_LAB/$n/console.sock" "${@:2}"; }
+[ "$enc" != yes ] || con 90 'wait:unlock disk:60' 'sleep:0.5' "send:$luks\r" >/dev/null
+con 150 'send:\r' 'wait:login\::90' 'sleep:1' 'send:oblio\r' 'wait:assword|passe|Пароль' 'sleep:0.5' "send:$pass\r" \
+    'wait:special_key|~ *>:30' 'sleep:2' 'send:sudo bash -c "curl -fsS http://10.0.2.2:8098/prep | bash"\r' \
+    'wait:assword|passe|пароль' "send:$pass\r" 'wait:PREPDONE:120' > "$OBLIO_LAB/logs/$n.reachable" 2>&1 ||
+    { tail -15 "$OBLIO_LAB/logs/$n.reachable"; ./lab vm "$n" stop >/dev/null 2>&1 || true; echo "$n: couldn't let the lab's ssh in"; exit 1; }
+./lab up "$n" >/dev/null && ./lab vm "$n" ssh 'sudo sync'
+./lab vm "$n" stop >/dev/null; echo "$n: installed, reachable with ./wb start $n"

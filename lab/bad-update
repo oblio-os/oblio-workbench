@@ -1,0 +1,13 @@
+#!/bin/sh
+# Experiment: an update that stops the system from starting: its startup image hangs for ever.   (root, in a lab VM)
+set -e
+d=$(mktemp -d); mkdir -p $d/DEBIAN $d/usr/share/initramfs-tools/scripts/init-premount; chmod 755 $d
+printf 'Package: bad-update\nVersion: 1\nArchitecture: all\nMaintainer: lab <lab@localhost>\nDescription: breaks startup\n' > $d/DEBIAN/control
+printf 'activate update-initramfs\n' > $d/DEBIAN/triggers
+printf '#!/bin/sh\n[ "$1" = prereqs ] && exit 0\necho "BAD UPDATE: stuck" >/dev/console\nwhile :; do sleep 1000; done\n' > $d/usr/share/initramfs-tools/scripts/init-premount/bad
+chmod 755 $d/usr/share/initramfs-tools/scripts/init-premount/bad
+dpkg-deb --root-owner-group -b $d /tmp/bad-update.deb >/dev/null; rm -r $d
+echo "written before the update" > /home/oblio/note
+apt-get -qq install -y /tmp/bad-update.deb 2>&1 | grep -iE "^E:|error" || true
+echo "written after the update" >> /home/oblio/note
+echo "set after the update" > /etc/after-update

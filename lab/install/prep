@@ -1,0 +1,6 @@
+# on the freshly installed system, as root: lets the lab's ssh in (Oblio itself has no ssh server)
+systemctl is-active ufw > /run/ufw-before; ufw status | head -1 >> /run/ufw-before
+apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y openssh-server >/dev/null 2>&1
+ufw allow 22 >/dev/null; echo 'oblio ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/lab
+install -d -o oblio -g oblio -m700 /home/oblio/.ssh; curl -fsS http://10.0.2.2:8098/key.pub > /home/oblio/.ssh/authorized_keys; chown oblio: /home/oblio/.ssh/authorized_keys
+echo PREP""DONE

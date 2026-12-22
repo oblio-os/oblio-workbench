@@ -1,0 +1,10 @@
+#!/bin/sh
+# Experiment: adds the lab's local archive (lab archive) to apt, next to whatever is there.   (root, in a lab VM)
+cat > /etc/apt/sources.list.d/lab.sources <<S
+Types: deb
+URIs: http://10.0.2.2:8099/
+Suites: oblio-dev
+Components: main
+Signed-By: /etc/apt/lab.pgp
+S
+apt-get -qq update

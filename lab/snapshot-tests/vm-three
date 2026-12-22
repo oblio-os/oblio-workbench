@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Experiment: the same waiting updates done three ways on copies of FROM; the snapshots must come out the same.
+#   vm-three FROM
+cd "$(dirname "$0")/.."; from=$1
+way() { local n=$1 cmd=$2
+    ./lab clone "$from" "$n" || exit 1; timeout 150 ./start "$n" >/dev/null || { echo "$n didn't start"; exit 1; }
+    ./lab vm "$n" ssh 'bash -s' <<S 2>&1
+out=\$(script -qec "$cmd" /dev/null <<< \$'y\ny\ny' | tr -d '\r')
+echo "== $cmd: \$(grep -cE '^Unpacking|^Preparing to unpack' <<< "\$out") unpacked | apt \$(dpkg-query -Wf '\${Version}' apt) | still waiting: \$(apt list --upgradable 2>/dev/null | grep -c upgradable) | dpkg --audit: [\$(sudo dpkg --audit)]"
+grep -E "undo|Restart" <<< "\$out" | sed 's/^/   /'
+sudo snapper list --columns number,type,pre-number,description,userdata | tail -2 | sed 's/^/   /'
+echo "   boot menu: \$(sudo /usr/lib/oblio/snapshot-boot list | head -2 | cut -f2 | paste -sd'|')"
+echo "   left: \$(ls /run/oblio-snapshot-label 2>/dev/null)"
+S
+    ./lab vm "$n" stop >/dev/null 2>&1; }
+[ -n "${SKIP_OBLIO:-}" ] || { way t2-oblio 'sudo oblio-update' & sleep 15; }
+way t2-apt 'sudo apt upgrade -y' & sleep 15
+way t2-full 'sudo apt full-upgrade -y' & wait

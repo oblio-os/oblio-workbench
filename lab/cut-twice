@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Experiment: power lost a second time, while the first cut is being repaired: oblio-rollback is killed right after its
+# step 4, the power goes, and goes again before command K of the repair at the next start.   cut-twice K
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+cd "$(dirname "$0")"; lab=$OBLIO_LAB; k=$1 n=twice$1
+id() { timeout 6 ./lab vm $n ssh cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+{
+./lab clone plain $n; timeout 60 ./start $n || { echo "K=$k could not start"; exit 1; }; old=$(id)
+./lab vm $n ssh 'cat >/tmp/b; sudo sh /tmp/b' < bad-update; ./lab vm $n ssh 'cat >/tmp/cut.sh' < cut.sh
+./lab vm $n ssh 's=$(sudo /usr/lib/oblio/snapshot-boot list | sed -n 2p | cut -f1); sed "s/^restore_boot \"\$n\" .*/exit 9/" /usr/bin/oblio-rollback > /tmp/half; sudo bash /tmp/half --yes $s >/dev/null; echo "killed: $?, note: $(sudo cat /boot/snapshots/rollback)"; sudo sync'
+./lab vm $n ssh "sudo mount -o subvolid=5 /dev/vda3 /mnt; sudo cp /tmp/cut.sh /mnt/@/etc/; d=/mnt/@/etc/systemd/system/oblio-rollback-finish.service.d; sudo mkdir -p \$d
+printf '[Service]\nEnvironment=BASH_ENV=/etc/cut.sh CUT=$k CUTONCE=/home/oblio/second-cut\n' | sudo tee \$d/cut.conf; sudo sync; (sleep 1; echo b | sudo tee /proc/sysrq-trigger) >/dev/null 2>&1 &"
+sleep 3
+for i in $(seq 40); do b=$(id); [ -n "$b" ] && [ "$b" != "$old" ] && break; sleep 1; done; sleep 12; b=$(id)
+[ "$b" != "$old" ] && [ -n "$b" ] && echo "K=$k restarted by itself $(./lab vm $n ssh 'echo "bad-update=$(dpkg-query -W bad-update 2>/dev/null | wc -l) note=$(sudo test -e /boot/snapshots/rollback && echo yes || echo no) failed=$(systemctl --failed --no-legend | wc -l) second-cut=$(ls second-cut 2>/dev/null | wc -l) home=$(wc -l < note) differs=$(s=$(sudo /usr/lib/oblio/snapshot-boot list | sed -n 2p | cut -f1); sudo sh -c "for f in /boot/snapshots/$s/*-*; do cmp -s \$f /boot/\${f##*/} || echo x; done" | wc -l); $(journalctl -b -u oblio-rollback-finish -q --no-pager | grep -o "Finishing.*")"')" || echo "K=$k NOT BACK"
+kill $(cat $lab/$n/qemu.pid); sleep 1; rm -rf "${lab:?}/$n"
+} > $lab/cuts/twice-$k 2>&1

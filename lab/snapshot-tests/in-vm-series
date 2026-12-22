@@ -1,0 +1,34 @@
+#!/bin/bash
+# Experiment (in a lab VM): a long mix of apt runs, checked after each. Needs /tmp/check (in-vm-check) and the internet.
+cd /tmp; mkdir -p debs
+mk() { # name version [postinst-exit]
+  d=$(mktemp -d); mkdir $d/DEBIAN; printf 'Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: lab <lab@localhost>\nDescription: lab\n' $1 $2 > $d/DEBIAN/control
+  [ -z "${3:-}" ] || { printf '#!/bin/sh\nexit %s\n' $3 > $d/DEBIAN/postinst; chmod 755 $d/DEBIAN/postinst; }
+  dpkg-deb --root-owner-group -b $d debs/$1_$2_all.deb >/dev/null; rm -r $d; }
+for v in 1 2 3 4 5 6; do mk demo $v; done; mk broken 1 1
+run() { echo "\$ $*"; sudo DEBIAN_FRONTEND=noninteractive "$@" >/tmp/run.log 2>&1; local e=$?; [ $e = 0 ] || echo "  (apt exit $e)"; OLDEST_LABELLED=${OLD:-0} /tmp/check "  -> after"; }
+run apt-get install -y cowsay
+run apt-get install -y ./debs/demo_1_all.deb
+run apt-get install -y ./debs/demo_2_all.deb
+run apt-get install -y htop tree
+run apt-get remove -y htop
+run apt-get install -y --reinstall tree
+run apt-get install -y ./debs/demo_3_all.deb
+run apt-get install -y sl
+run apt-get purge -y cowsay
+run apt-get autoremove -y
+run apt-get install -y ./debs/demo_4_all.deb
+run apt-get install -y ./debs/demo_5_all.deb
+run apt-get install -y ./debs/broken_1_all.deb
+run apt-get remove -y broken
+run apt-get install -y fortune-mod
+run apt-get install -y tree
+run apt-get install -y figlet toilet
+run apt-get remove -y figlet toilet
+run apt-get install -y ./debs/demo_6_all.deb
+run apt-get install -y --allow-downgrades ./debs/demo_5_all.deb
+run apt install -y lolcat
+run apt full-upgrade -y
+run apt-get install -y sl- fortune-mod- tree-
+echo "== kinds and names now"; sudo snapper list --columns number,type,pre-number,description,userdata | tail -n +3
+echo "== startable from the boot menu"; sudo /usr/lib/oblio/snapshot-boot list; sudo grep "^menuentry" /boot/snapshots/menu.cfg | cut -d"'" -f2

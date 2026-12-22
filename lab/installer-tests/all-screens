@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# the walkthroughs named (default: all), side by side, with the installer as it is in its folder right now
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB; web=$lab/web; mkdir -p "$web" "$lab/logs/pics"
+tar -C "$OBLIO_SRC" --exclude=oblio-installer/build --exclude=oblio-installer/.git -czf "$web/installer.tgz" oblio-installer; cp install/* "$web/"; cp "$OBLIO_VM_MAIN/ssh/id_ed25519.pub" "$web/key.pub"
+curl -s -o /dev/null http://127.0.0.1:8098/ || { setsid python3 -m http.server -b 127.0.0.1 -d "$web" 8098 >/dev/null 2>&1 < /dev/null & sleep 1; }
+pids=(); for t in ${@:-french russian wifi}; do installer-tests/screens "$t" > "$lab/logs/scr-$t.log" 2>&1 & pids+=($!); done; wait "${pids[@]}"
+for f in "$lab"/logs/pics/*.ppm; do [ ! -f "$f" ] || { magick "$f" "${f%.ppm}.png"; rm "$f"; }; done
+for t in ${@:-french russian wifi}; do echo "##### $t"; grep -vE '^\[ *[0-9.]+s\] ' "$lab/logs/scr-$t.log" | cut -c1-170; tail -1 "$lab/logs/scr-$t.log"; done

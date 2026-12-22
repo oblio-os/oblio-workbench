@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Experiment (not shipped): copies the running plain Debian VM onto a second disk with Oblio's layout, bootable on its own.
+#   build-disk DISK plain|luks      (root, inside the builder VM)
+# The decided layout (doc/system/UPDATES-AND-SNAPSHOTS.md, section 7): EFI, an unencrypted ext4 /boot, the rest btrfs, in LUKS2 for luks.
+# Then oblio-core is installed inside it from the lab's archive, in a chroot, as an installer would.
+set -euo pipefail
+disk=$1 crypt=$2 pass=oblio m=/mnt/t opts=noatime,compress=zstd:1
+umount -R $m 2>/dev/null || true; cryptsetup close labroot 2>/dev/null || true
+# the plain system as it is, before the tools below are added to the builder
+btrfs -q subvolume snapshot -r / /src
+apt-get -qq update; DEBIAN_FRONTEND=noninteractive apt-get -qq install -y rsync cryptsetup-bin dosfstools >/dev/null
+wipefs -qaf "$disk"
+{ echo "label: gpt"; echo "size=512M, type=U"
+  echo "size=${BOOT_SIZE:-2G}, type=L"
+  echo "type=L"; } | sfdisk -q "$disk"
+udevadm settle
+efi=${disk}1 bootp=${disk}2 part=${disk}3 root=${disk}3
+mkfs.ext4 -qF "$bootp"
+mkfs.vfat -F32 "$efi" >/dev/null
+if [ "$crypt" = luks ]; then
+    printf %s $pass | cryptsetup luksFormat --type luks2 --pbkdf argon2id --batch-mode --key-file - "$part"
+    printf %s $pass | cryptsetup open --allow-discards --key-file - "$part" labroot
+    root=/dev/mapper/labroot
+fi
+mkfs.btrfs -qf "$root"
+mkdir -p $m; mount "$root" $m
+subs="@home:/home @root:/root @log:/var/log @cache:/var/cache @tmp:/var/tmp @srv:/srv @snapshots:/.snapshots"
+for s in @ ${subs}; do btrfs -q subvolume create "$m/${s%%:*}"; done
+umount $m
+mount -o $opts,subvol=@ "$root" $m
+for s in $subs; do mount --mkdir -o "$opts,subvol=${s%%:*}" "$root" "$m${s#*:}"; done
+mount --mkdir "$bootp" $m/boot
+mount --mkdir -o umask=0077 "$efi" $m/boot/efi
+rsync -aAXHx /src/ $m/; install -m755 /tmp/lab-source $m/root/; cp /tmp/lab.pgp $m/etc/apt/lab.pgp
+chmod 1777 $m/var/tmp; chmod 750 $m/.snapshots
+u() { blkid -s UUID -o value "$1"; }
+{ echo "UUID=$(u "$root") / btrfs $opts,subvol=@ 0 0"
+  for s in $subs; do echo "UUID=$(u "$root") ${s#*:} btrfs $opts,subvol=${s%%:*} 0 0"; done
+  echo "UUID=$(u "$bootp") /boot ext4 noatime 0 2"
+  echo "UUID=$(u "$efi") /boot/efi vfat umask=0077 0 1"; } > $m/etc/fstab
+rm -f $m/etc/initramfs-tools/conf.d/resume; echo RESUME=none > $m/etc/initramfs-tools/conf.d/resume
+echo "lab-$crypt" > $m/etc/hostname; sed -i "s/debian-vm/lab-$crypt/g" $m/etc/hosts
+cat > $m/etc/default/grub <<G
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=6
+GRUB_DISTRIBUTOR=\`( . /etc/os-release && echo \${NAME} )\`
+GRUB_CMDLINE_LINUX_DEFAULT="quiet"
+GRUB_CMDLINE_LINUX="console=tty0 console=ttyS0,115200n8"
+GRUB_TERMINAL=console
+GRUB_DISABLE_OS_PROBER=true
+G
+[ "$crypt" != luks ] || echo "labroot UUID=$(u "$part") none luks,discard" > $m/etc/crypttab
+for d in dev proc sys run; do mount --rbind --make-rslave /$d $m/$d; done
+chroot $m bash -euo pipefail -c '
+  export LC_ALL=C PATH=/usr/sbin:/usr/bin DEBIAN_FRONTEND=noninteractive
+  # no services in here (Debian'"'"'s installer does the same)
+  printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d
+  /root/lab-source
+  apt-get -qq install -y oblio-core > /root/install.log 2>&1 || { tail -30 /root/install.log; exit 1; }
+  grep -iE "warning|error" /root/install.log || true
+  rm /usr/sbin/policy-rc.d
+  update-initramfs -u -k all 2>&1 | grep -viE "generating" || true
+  grub-install --target=x86_64-efi --efi-directory=/boot/efi --uefi-secure-boot --no-nvram --force-extra-removable 2>&1
+  # firmware that only starts EFI/BOOT: the signed GRUB there reads the grub.cfg next to it, or EFI/debian, never EFI/oblio
+  cp /boot/efi/EFI/oblio/grub.cfg /boot/efi/EFI/BOOT/grub.cfg
+  update-grub 2>&1 | grep -vi found || true
+  echo "--- snapper"; cat /etc/default/snapper | grep CONFIGS; ls -l /etc/snapper/configs; grep QGROUP /etc/snapper/configs/root'
+umount -R $m; [ "$crypt" = plain ] || cryptsetup close labroot 2>/dev/null || true
+echo BUILT

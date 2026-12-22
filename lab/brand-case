@@ -1,0 +1,20 @@
+#!/bin/bash
+# Experiment: one oblio-branding case, in a throwaway container.   brand-case CASE   (debs in /d)
+export DEBIAN_FRONTEND=noninteractive; d=$(ls /d/oblio-branding_*.deb)
+show() { echo "  [$1] name=$(. /etc/os-release; echo "$PRETTY_NAME/$ID") issue=$(head -1 /etc/issue 2>/dev/null || echo none) debian-copies=$(ls /usr/lib/os-release.debian /etc/issue.debian 2>/dev/null | wc -l) diversions=$(dpkg-divert --list '*oblio*' | wc -l) verify=[$(dpkg --verify base-files oblio-branding 2>&1 | tr '\n' ' ')]"; }
+orig=$(md5sum /usr/lib/os-release /etc/issue)
+same() { [ "$(md5sum /usr/lib/os-release /etc/issue)" = "$orig" ] && echo "  files exactly as Debian had them" || echo "  FILES DIFFER FROM DEBIAN'S"; }
+i() { dpkg -i "$d" >/tmp/l 2>&1 || { echo "  install rc $?"; tail -3 /tmp/l; }; }
+echo "== $1"
+case $1 in
+remove) i; show installed; dpkg -r oblio-branding >/dev/null; show removed; same ;;
+purge) i; dpkg -P oblio-branding >/dev/null; show purged; same; i; show again; dpkg -P oblio-branding >/dev/null; same ;;
+twice) i; i; show "installed twice"; dpkg -P oblio-branding >/dev/null; same ;;
+edited) echo "my own \\l" > /etc/issue; i; show installed; dpkg -r oblio-branding >/dev/null; show removed ;;
+later) i; echo "mine later" > /etc/issue; i; show "own issue added later"; dpkg -P oblio-branding >/dev/null; show purged ;;
+basefiles) i; apt-get -qq update; apt-get -qq install -y --reinstall base-files >/tmp/l 2>&1 || cat /tmp/l; show "base-files reinstalled"
+  cd /tmp; apt-get -qq download base-files; dpkg-deb -R base-files_*.deb b; sed -i 's/^Version: .*/Version: 99/' b/DEBIAN/control; sed -i 's/13 (trixie)/14 (forky)/' b/usr/lib/os-release; echo 'Debian GNU/Linux 14 \n \l' > b/etc/issue; dpkg-deb -b b new.deb >/dev/null; dpkg --force-confdef --force-confold -i new.deb >/tmp/l 2>&1 || cat /tmp/l
+  show "newer base-files"; grep -i prompt /tmp/l; head -1 /usr/lib/os-release.debian /etc/issue.debian; dpkg -P oblio-branding >/dev/null; show purged ;;
+abort) dpkg-deb -R "$d" /tmp/x; mkdir -p /tmp/x/usr/bin; echo x > /tmp/x/usr/bin/ls; dpkg-deb -b /tmp/x /tmp/x.deb >/dev/null; dpkg -i /tmp/x.deb 2>&1 | grep -i overwrite; show "install failed halfway"; same ;;
+fresh) apt-get -qq update; apt-get -qq install -y mmdebstrap >/dev/null 2>&1; mkdir /r; mmdebstrap --variant=apt --include=/d/$(basename $d) --hook-dir=/usr/share/mmdebstrap/hooks/file-mirror-automount trixie /r >/tmp/l 2>&1 || tail -5 /tmp/l; chroot /r sh -c 'head -1 /etc/os-release; ls /etc/issue* /usr/lib/issue; dpkg --audit; dpkg-divert --list "*oblio*" | wc -l' ;;
+esac

@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The workbench: one command for working on Oblio. ./wb help lists everything.
+# Nothing here changes this computer outside the workbench's folder and its data folder (lib/env); it never uses sudo.
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/lib/env"
+lab=$WB/lab
+repos=(oblio-core oblio-installer oblio-archive)
+github=https://github.com/oblio-os
+
+bold() { printf '\e[1m%s\e[0m\n' "$*"; }
+ok()   { printf '  \e[32mok\e[0m    %s\n' "$*"; }
+bad()  { printf '  \e[31mmissing\e[0m %s\n' "$*"; }
+die()  { printf '\e[31merror:\e[0m %s\n' "$*" >&2; exit 1; }
+need_src() { [ -d "$OBLIO_SRC/$1/.git" ] || die "$1 isn't cloned yet: run ./wb setup"; }
+
+usage() {
+    cat <<'EOF'
+Usage: ./wb COMMAND [ARGS]
+
+Getting ready
+  setup                   check this computer, clone Oblio's repositories into src/, download Debian's VM firmware
+  status                  the repositories (branch, changes), the data folder, VMs running
+
+Building (each in a clean Debian 13 container)
+  build core              oblio-core's packages            -> src/oblio-core/build/
+  build installer         the installer's package          -> src/oblio-installer/build/
+  build stick             installer + a local archive with core's build + a test ISO with a serial console
+  build iso               the ISO exactly as a release builds it (no lab extras)
+
+The lab (VMs with Secure Boot on, under QEMU)
+  install NAME ANSWERS    install from the test stick onto a new VM NAME (ANSWERS: a file in lab/install/)
+  start NAME [ENTRY]      start VM NAME and wait for ssh (ENTRY: pick that snapshot from the boot menu)
+  ssh NAME [COMMAND]      a shell (or one command) in VM NAME
+  stop NAME               power VM NAME off
+  clone FROM NEW          a new VM NEW whose disk starts as FROM's
+  vm NAME ARGS            anything else of vm/oblio-vm on VM NAME (run, exec, save, restore, saved)
+  try [installed]         the installer in a window, to click through by hand
+  archive [DEB...]        a local Oblio archive with these packages (default: core's build), signed with a lab key
+  serve                   serve that archive to the VMs (http://10.0.2.2:8099)
+  update NAME FROM        a copy of VM FROM updates from the local archive with oblio-update, then checks
+  vms                     the lab VMs and their size
+  rm NAME...              delete lab VMs
+
+  lab SCRIPT [ARGS]       run any script in lab/ (tests: lab/installer-tests, lab/snapshot-tests; see doc/work)
+  debian ARGS             the plain Debian VM, for comparisons (vm/oblio-vm: fetch, install, run, ssh, stop...)
+
+Settings: OBLIO_WB_DATA, OBLIO_SRC, OBLIO_LAB, OBLIO_VM_MAIN (lib/env). Docs: doc/README.md.
+EOF
+}
+
+# what to install, by the distribution this runs on
+install_hint() {
+    local id like
+    id=$(. /etc/os-release 2>/dev/null; echo "${ID:-}") like=$(. /etc/os-release 2>/dev/null; echo "${ID_LIKE:-}")
+    case " $id $like " in
+    *" debian "*|*" ubuntu "*)
+        echo "sudo apt install qemu-system-x86 qemu-utils ovmf curl gnupg gpgv libarchive-tools rsync python3 openssh-client git docker.io" ;;
+    *" fedora "*)
+        echo "sudo dnf install qemu-kvm qemu-img curl gnupg2 bsdtar rsync python3 openssh-clients git moby-engine" ;;
+    *" arch "*)
+        echo "sudo pacman -S --needed qemu-desktop curl gnupg libarchive rsync python openssh git docker" ;;
+    *" suse "*|*" opensuse "*)
+        echo "sudo zypper install qemu-kvm qemu-tools curl gpg2 bsdtar rsync python3 openssh git docker" ;;
+    *) echo "install: QEMU, curl, GnuPG (gpg and gpgv), bsdtar (libarchive), rsync, python3, OpenSSH, git, Docker" ;;
+    esac
+}
+
+check() {
+    local missing=0 c
+    bold "This computer"
+    for c in git curl gpg gpgv bsdtar rsync python3 ssh ssh-keygen sha256sum sha512sum qemu-system-x86_64 qemu-img docker; do
+        if command -v "$c" >/dev/null; then ok "$c"; else bad "$c"; missing=1; fi
+    done
+    if [ "$missing" = 1 ]; then
+        echo; echo "  Install what's missing, for example:"; echo "    $(install_hint)"
+    fi
+    if [ -w /dev/kvm ]; then ok "KVM (/dev/kvm)"
+    else bad "KVM: /dev/kvm isn't usable by you (virtualization off in the firmware, or not in the kvm group: sudo usermod -aG kvm \$USER, then log in again)"; missing=1; fi
+    if command -v docker >/dev/null; then
+        if docker info >/dev/null 2>&1; then ok "Docker runs for you"
+        else bad "Docker doesn't run for you (start it: sudo systemctl enable --now docker; and sudo usermod -aG docker \$USER, then log in again)"; missing=1; fi
+    fi
+    return "$missing"
+}
+
+setup() {
+    local r
+    check || { echo; die "fix the above, then run ./wb setup again"; }
+    echo; bold "Oblio's repositories, in $OBLIO_SRC"
+    mkdir -p "$OBLIO_SRC"
+    for r in "${repos[@]}"; do
+        if [ -d "$OBLIO_SRC/$r/.git" ]; then ok "$r (already there)"
+        else git clone -q "$github/$r" "$OBLIO_SRC/$r" && ok "$r"; fi
+    done
+    echo; bold "Debian's VM firmware and the lab's ssh key, in $OBLIO_VM_MAIN"
+    "$WB/vm/oblio-vm" fetch
+    mkdir -p "$OBLIO_VM_MAIN/ssh"
+    [ -f "$OBLIO_VM_MAIN/ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C oblio-workbench -f "$OBLIO_VM_MAIN/ssh/id_ed25519"
+    ok "ssh key (used only for the lab's VMs)"
+    echo; bold "Ready."
+    echo "  Next: ./wb build core && ./wb build stick && ./wb install try1 plain   (docs: doc/work/WORKBENCH.md)"
+}
+
+status() {
+    local r
+    bold "Repositories ($OBLIO_SRC)"
+    for r in "${repos[@]}"; do
+        if [ -d "$OBLIO_SRC/$r/.git" ]; then
+            printf '  %-16s %s, %s changed file(s), last: %s\n' "$r" "$(git -C "$OBLIO_SRC/$r" branch --show-current)" \
+                "$(git -C "$OBLIO_SRC/$r" status --porcelain | wc -l)" "$(git -C "$OBLIO_SRC/$r" log -1 --format='%h %s' | cut -c1-60)"
+        else printf '  %-16s not cloned (./wb setup)\n' "$r"; fi
+    done
+    bold "Data ($OBLIO_WB_DATA)"
+    du -sh "$OBLIO_WB_DATA" 2>/dev/null | sed 's/^/  /' || echo "  nothing yet"
+    bold "VMs running"
+    vms | awk '$3 == "running"' | sed 's/^/  /' || true
+}
+
+vms() {
+    local d n
+    for d in "$OBLIO_LAB"/*/; do
+        [ -f "$d/disk.qcow2" ] || continue
+        n=$(basename "$d")
+        printf '%-20s %6s  %s\n' "$n" "$(du -sh "$d" 2>/dev/null | cut -f1)" \
+            "$( [ -f "$d/qemu.pid" ] && kill -0 "$(cat "$d/qemu.pid")" 2>/dev/null && echo running || echo stopped)"
+    done
+}
+
+cmd=${1:-help}; [ $# = 0 ] || shift
+case $cmd in
+setup)  setup ;;
+check)  check ;;
+status) status ;;
+build)
+    case ${1:-} in
+    core)      need_src oblio-core; "$OBLIO_SRC/oblio-core/tools/deb-build" ;;
+    installer) need_src oblio-installer; "$OBLIO_SRC/oblio-installer/tools/deb-build" ;;
+    stick)     need_src oblio-core; need_src oblio-installer; need_src oblio-archive
+               ls "$OBLIO_SRC"/oblio-core/build/*.deb >/dev/null 2>&1 || die "build core first: ./wb build core"
+               "$lab/build-installer" ;;
+    iso)       need_src oblio-installer; "$OBLIO_SRC/oblio-installer/tools/deb-build" && "$OBLIO_SRC/oblio-installer/iso/build" ;;
+    *) die "build what? core, installer, stick or iso" ;;
+    esac ;;
+install) [ $# = 2 ] || die "usage: ./wb install NAME ANSWERS"; [ -f "$lab/install/$2" ] || die "no answers file lab/install/$2"
+         [ -f "$OBLIO_LAB/stick/oblio.iso" ] || [ -n "${STICK:-}" ] || die "no test stick yet: ./wb build stick"
+         "$lab/install-test" "$1" "$2" && "$lab/reachable" "$1" "$2" ;;
+start)  [ -f "$OBLIO_LAB/${1:?usage: ./wb start NAME [ENTRY]}/disk.qcow2" ] || die "no VM ${1}: ./wb vms lists them"; "$lab/start" "$@" ;;
+ssh)    n=${1:?usage: ./wb ssh NAME [COMMAND]}; shift; "$lab/lab" vm "$n" ssh "$@" ;;
+stop)   "$lab/lab" vm "${1:?usage: ./wb stop NAME}" stop ;;
+clone)  [ $# = 2 ] || die "usage: ./wb clone FROM NEW"; "$lab/lab" clone "$1" "$2" ;;
+vm)     "$lab/lab" vm "$@" ;;
+try)    "$lab/try-installer" "$@" ;;
+archive) if [ $# = 0 ]; then set -- "$OBLIO_SRC"/oblio-core/build/*.deb; fi; "$lab/lab" archive "$@" ;;
+serve)  "$lab/lab" serve ;;
+update) [ $# -ge 2 ] || die "usage: ./wb update NAME FROM"; [ -d "$OBLIO_LAB/archive/public" ] || die "no local archive yet: ./wb archive"
+        web=
+        curl -s -o /dev/null http://127.0.0.1:8097/ || { python3 -m http.server -b 127.0.0.1 -d "$OBLIO_LAB/archive/public" 8097 >/dev/null 2>&1 & web=$!; sleep 1; }
+        st=0; "$lab/snapshot-tests/vm-update" "$@" || st=$?
+        [ -z "$web" ] || kill "$web"; exit "$st" ;;
+vms)    vms ;;
+rm)     for n in "$@"; do
+            case $n in ""|.|..|*/*) die "not a VM name: $n" ;; esac
+            [ -f "$OBLIO_LAB/$n/disk.qcow2" ] || die "no VM $n"
+            ! { [ -f "$OBLIO_LAB/$n/qemu.pid" ] && kill -0 "$(cat "$OBLIO_LAB/$n/qemu.pid")" 2>/dev/null; } || die "$n is running: ./wb stop $n"
+            rm -rf -- "${OBLIO_LAB:?}/$n"; echo "deleted $n"
+        done ;;
+lab)    s=${1:?usage: ./wb lab SCRIPT [ARGS]}; shift; [ -x "$lab/$s" ] || die "no script lab/$s"; "$lab/$s" "$@" ;;
+debian) "$WB/vm/oblio-vm" "$@" ;;
+help|-h|--help) usage ;;
+*) usage >&2; exit 1 ;;
+esac

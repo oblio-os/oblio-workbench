@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# a person walks through every screen, in three ways: screens french|russian|wifi
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -euo pipefail
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB n=scr-$1 web=$OBLIO_LAB/web
+installer-tests/with-stick "$n"
+go() { timeout 400 python3 installer-tests/person.py "$lab/$n" "$@"; }
+last=('see:Oblio is installed|Done!|error:@350' 'pic:9-done' 'see:Restart now' 'keys:down,ret' 'see:oblio-stick')
+case $1 in
+french) go 'see:Keyboard layout@20' type:french sleep:.4 keys:ret 'see:system.s language' fr:fr_fr sleep:.4 keys:ret 'see:Same as the language .fr_FR' keys:ret \
+    'see:Time zone' fr:paris sleep:.4 keys:ret 'see:/dev/vda' pic:3-disk keys:ret 'see:Erase all' keys:ret 'see:Pick one with' pic:4-encryption keys:ret sleep:1 'see:Pick one with' \
+    keys:down,ret 'see:Encryption passphrase' fr:é1 keys:ret 'see:once more' fr:é2 keys:ret "see:weren't the same" fr:é1a keys:ret 'see:once more' fr:é1a keys:ret \
+    'see:Not everyone needs' pic:5-parts keys:ret 'see:User name' fr:Oblio keys:ret 'see:lowercase letters' keys:backspace,backspace,backspace,backspace,backspace fr:daemon keys:ret 'see:already uses daemon' \
+    keys:ctrl-c 'see:Quit the installer' pic:5-quit keys:ret sleep:1 'see:User name' 'not:Quit the' fr:oblio keys:ret "see:computer's name" keys:ret 'see:Password for oblio' fr:azqw1 keys:ret 'see:once more' fr:azqw1 keys:ret \
+    'see:x ticks' pic:6-root keys:x,ret 'see:Password for root' fr:different keys:ret 'see:once more' fr:different keys:ret 'see:Ready' pic:7-summary screen \
+    keys:ret 'see:Last check' fr:x keys:ret 'see:Ready' keys:ret 'see:Last check' fr:/dev/vda pic:8-last keys:ret "${last[@]}" \
+    "root:printf 'é1a' | cryptsetup open --key-file - /dev/vda3 t && mount -o subvol=@ /dev/mapper/t /mnt && cat /mnt/etc/default/keyboard | paste -sd' '" ;;
+russian) go 'see:Keyboard layout@20' type:russian sleep:.4 keys:ret 'see:no Latin letters' pic:2-note keys:ret 'see:system.s language' keys:alt-shift sleep:.3 type:ghbdtn sleep:.4 pic:3-cyrillic \
+    keys:alt-shift,backspace,backspace,backspace,backspace,backspace,backspace type:ru_ru.utf sleep:.4 keys:ret 'see:Same as the language .ru_RU' keys:down,ret 'see:Search regions' type:en_gb.utf sleep:.4 keys:ret \
+    'see:Time zone' type:moscow sleep:.4 keys:ret 'see:/dev/vda' keys:ret 'see:Erase all' keys:ret 'see:Pick one with' keys:down,ret 'see:Encryption passphrase' type:secret keys:ret 'see:once more' type:secret keys:ret \
+    'see:Not everyone needs' keys:x,down,x,down,x,down,x,down,x,ret 'see:User name' keys:esc sleep:.5 'see:Not everyone needs' keys:esc sleep:.5 'see:Pick one with' keys:down,ret 'see:Encryption passphrase' type:secret keys:ret 'see:once more' type:secret keys:ret 'see:Not everyone needs' keys:ret 'see:User name' \
+    type:oblio keys:ret "see:computer's name" type:-ru keys:ret 'see:Password for oblio' type:oblio keys:ret 'see:once more' type:oblio keys:ret 'see:x ticks' keys:ret 'see:root keeps this one' pic:4-root keys:ret \
+    'see:Ready' keys:down,ret 'see:Keyboard layout' keys:esc,esc 'see:Ready' screen keys:ret 'see:Last check' type:/dev/vda keys:ret "${last[@]}" \
+    "root:printf secret | cryptsetup open --key-file - /dev/vda3 t && mount -o subvol=@ /dev/mapper/t /mnt && cat /mnt/etc/default/keyboard | paste -sd' '" ;;
+wifi) go 'see:Keyboard layout@20' keys:ctrl-c 'see:Quit the installer' keys:left,ret 'see:Nothing was changed' 'root:curl -fsS http://10.0.2.2:8098/wifi-ap > /tmp/ap; bash /tmp/ap' sleep:2 \
+    'type:OBLIO_NET_CHECK=http://10.9.0.1:8000 oblio-install' keys:ret 'see:No internet connection' pic:1-offline keys:ret 'see:Lab: Net' pic:2-networks keys:ret 'see:Password for Lab: Net' type:wrongpass keys:ret \
+    "see:Couldn't connect@60" pic:3-wrong keys:ret 'see:A hidden@30' keys:ret 'see:Password for Lab: Net' type:rightpass keys:ret 'see:Keyboard layout@60' keys:ret 'see:system.s language' keys:ret 'see:Same as' keys:ret \
+    'see:Time zone' type:bucharest sleep:.4 keys:ret 'see:/dev/vda' keys:ret 'see:Erase all' keys:ret 'see:Pick one with' keys:down,down,ret 'see:Not everyone needs' keys:ret 'see:User name' type:oblio keys:ret "see:computer's name" keys:ret \
+    'see:Password for oblio' type:oblio keys:ret 'see:once more' type:oblio keys:ret 'see:x ticks' keys:ret 'see:root keeps' keys:ret 'see:Ready' screen keys:ret 'see:Last check' type:/dev/vda keys:ret "${last[@]}" \
+    'root:mount -o subvol=@ /dev/vda3 /mnt; ls -l /mnt/etc/NetworkManager/system-connections; cat /mnt/etc/modprobe.d/oblio-wifi-country.conf' ;;
+esac
+# the disk was only looked at; a login on the serial port is the one thing added, for the checks after the start
+go 'root:mkdir -p /mnt/etc/systemd/system/getty.target.wants; ln -s /usr/lib/systemd/system/serial-getty@.service /mnt/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service; umount /mnt; [ ! -e /dev/mapper/t ] || cryptsetup close t' 'root:systemctl poweroff --no-block' || true
+for _ in $(seq 30); do kill -0 "$(cat "$lab/$n/qemu.pid" 2>/dev/null)" 2>/dev/null || { echo "$n: off"; exit; }; sleep 1; done; echo "$n: STILL ON"

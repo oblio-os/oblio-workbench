@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Experiment: installs the packages just built (oblio-core/build) into lab VMs, so their next snapshots hold them.
+#   refresh NAME...        (stopped VMs; they end stopped)
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+cd "$(dirname "$0")"
+for n in "$@"; do (
+    timeout 60 ./start "$n"
+    tar -C "$OBLIO_SRC"/oblio-core/build -cf - . | ./lab vm "$n" ssh 'rm -rf /tmp/d; mkdir /tmp/d; tar -C /tmp/d -xf -
+        sudo dpkg -i /tmp/d/oblio-{core,rollback,update,keyring,apt-source}_*.deb >/tmp/d/log 2>&1 || tail -20 /tmp/d/log; sudo sync'
+    ./lab vm "$n" stop >/dev/null; echo "$n refreshed"
+) & done; wait

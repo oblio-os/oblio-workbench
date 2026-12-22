@@ -1,0 +1,2 @@
+DISK=/dev/vda ENCRYPT=yes LUKS_PASS=azqw1 KEYBOARD=fr LOCALE=fr_FR.UTF-8 TIMEZONE=Europe/Paris
+HOST_NAME=frpc USERNAME=marie USER_PASS=azqw1

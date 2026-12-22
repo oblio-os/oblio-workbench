@@ -1,0 +1,348 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# usage: oblio-vm fetch      download Debian 13's installer and Debian's VM firmware, both verified
+#        oblio-vm install    unattended install of plain Debian 13 (answers: preseed.cfg), then power off
+#        oblio-vm manual     boot the installer by hand, with Secure Boot on
+#        oblio-vm run        boot the installed system, Secure Boot on (OBLIO_VM_HEADLESS=1: no window)
+#        oblio-vm ssh [CMD]  a shell (or CMD) in the running VM
+#        oblio-vm exec CMD   run CMD as root through the guest agent: works when the VM's network doesn't
+#        oblio-vm stop       power the running VM off
+#        oblio-vm save NAME  keep the stopped VM's state (disk + UEFI variables) under NAME
+#        oblio-vm restore NAME   go back to a saved state; oblio-vm saved: list them
+#        oblio-vm reset      delete the VM disk, its UEFI variables and its install log
+#
+# Everything lives in $OBLIO_VM_DIR (the workbench's data folder, vm/). The test user is
+# oblio / oblio, with sudo and no password asked: a throwaway VM, reachable only from this machine
+# (ssh on 127.0.0.1:$OBLIO_VM_SSH_PORT). OBLIO_VM_EXTRA_DISK=FILE attaches a second disk (/dev/vdb).
+# OBLIO_VM_BAD_SECTORS="write:N read:N..." makes those sectors of the disk fail.
+# OBLIO_VM_USB=FILE starts from a USB stick holding that image (the image itself is never changed).
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+dir="${OBLIO_VM_DIR:-${OBLIO_VM_MAIN:-${XDG_DATA_HOME:-$HOME/.local/share}/oblio-workbench/vm}}"
+disk="$dir/disk.qcow2"
+iso="$dir/debian-netinst.iso"
+fw="$dir/firmware"
+vars="$dir/OVMF_VARS.fd"
+key="$dir/ssh/id_ed25519"
+pidfile="$dir/qemu.pid"
+monitor="$dir/monitor.sock"
+# QEMU guest agent (Debian's installer adds qemu-guest-agent in a VM): commands without the network
+qga="$dir/qga.sock"
+
+# Debian 13 only: when "current" becomes Debian 14, this refuses instead of switching base by itself
+release=13
+suite=trixie
+cd_url=https://cdimage.debian.org/debian-cd/current/amd64/iso-cd
+mirror=https://deb.debian.org/debian
+# Debian CD signing key, checked against https://www.debian.org/CD/verify on 2026-12-19
+cd_key=DF9B9C49EAA9298432589D76DA87E80D6294BE9B
+
+size="${OBLIO_VM_SIZE:-30G}"
+mem="${OBLIO_VM_MEM:-2G}"
+cpus="${OBLIO_VM_CPUS:-4}"
+ssh_port="${OBLIO_VM_SSH_PORT:-2222}"
+# unsafe: the VM doesn't wait for this computer's disk. Much faster installs; for throwaway VMs only
+cache="${OBLIO_VM_CACHE:-writeback}"
+
+die() { echo "error: $*" >&2; exit 1; }
+msg() { printf '\e[1m==> %s\e[0m\n' "$*"; }
+
+need() {
+    local c
+    for c in qemu-system-x86_64 qemu-img curl gpg gpgv bsdtar sha256sum sha512sum ssh ssh-keygen; do
+        command -v "$c" >/dev/null || die "missing $c (./wb setup says what to install)"
+    done
+}
+
+running() { [[ -f $pidfile ]] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }
+
+# ── fetch ────────────────────────────────────────────────────────────────────
+
+# the netinst ISO, through SHA512SUMS signed by the pinned Debian CD key
+fetch_iso() {
+    local tmp=$dir/tmp/cd
+    rm -rf "$tmp"; mkdir -p "$tmp"
+    curl -fsSL -o "$tmp/SHA512SUMS" "$cd_url/SHA512SUMS"
+    curl -fsSL -o "$tmp/SHA512SUMS.sign" "$cd_url/SHA512SUMS.sign"
+
+    # a keyring holding only that key: gpgv then trusts nothing else
+    export GNUPGHOME="$tmp/gnupg"
+    mkdir -p -m 700 "$GNUPGHOME"
+    gpg --quiet --keyserver hkps://keyring.debian.org --recv-keys "$cd_key"
+    gpg --quiet --export "$cd_key" > "$tmp/cd-key.gpg"
+    gpgv --keyring "$tmp/cd-key.gpg" "$tmp/SHA512SUMS.sign" "$tmp/SHA512SUMS" 2>/dev/null ||
+        die "SHA512SUMS: bad signature"
+
+    local name
+    name="$(awk '$2 ~ /^debian-[0-9.]+-amd64-netinst\.iso$/ {print $2}' "$tmp/SHA512SUMS")"
+    [[ $name == debian-$release.* ]] || die "Debian's current release is now ${name:-unknown}, not $release: update this script on purpose"
+
+    if [[ -f $iso && $(cat "$iso.name" 2>/dev/null) == "$name" ]]; then
+        msg "Already have $name"
+    else
+        msg "Downloading $name"
+        curl -fL --progress-bar -o "$iso.part" "$cd_url/$name"
+        mv "$iso.part" "$iso.dl"
+    fi
+    local file=$iso; [[ -f $iso.dl ]] && file=$iso.dl
+    (cd "$(dirname "$file")" && awk -v n="$name" -v f="$(basename "$file")" '$2 == n {print $1 "  " f}' "$tmp/SHA512SUMS" | sha512sum -c --quiet -) ||
+        die "$name: checksum mismatch"
+    [[ $file == "$iso.dl" ]] && mv "$iso.dl" "$iso"
+    echo "$name" > "$iso.name"
+    msg "Verified $name"
+}
+
+# Debian's archive keyring, from the verified ISO (the installer's own copy): the trust anchor for the archive
+archive_keyring() {
+    local tmp=$dir/tmp/keyring udeb
+    rm -rf "$tmp"; mkdir -p "$tmp"
+    udeb="$(bsdtar -tf "$iso" | grep -E '^pool/main/d/debian-archive-keyring/debian-archive-keyring-udeb_.*\.udeb$' | head -1)"
+    [[ -n $udeb ]] || die "no archive keyring on the ISO"
+    bsdtar -xf "$iso" -C "$tmp" "$udeb"
+    (cd "$tmp" && bsdtar -xf "$udeb" && bsdtar -xf data.tar.*)
+    local ring
+    ring="$(find "$tmp" -name 'debian-archive-keyring.gpg' -o -name 'debian-archive-trixie*.gpg' | head -1)"
+    [[ -n $ring ]] || die "no keyring in $udeb"
+    # every key file the udeb ships, in one keyring for gpgv
+    find "$tmp" -path '*/keyrings/*.gpg' -exec cat {} + > "$dir/tmp/archive-keyring.gpg"
+}
+
+# Debian's VM firmware (package ovmf): the Secure Boot build and UEFI variables with Microsoft's keys enrolled, like
+# a real PC. Verified: InRelease (archive keyring) -> Packages -> the .deb
+fetch_firmware() {
+    archive_keyring
+    local tmp=$dir/tmp/fw
+    rm -rf "$tmp"; mkdir -p "$tmp"
+    curl -fsSL -o "$tmp/InRelease" "$mirror/dists/$suite/InRelease"
+    gpgv --keyring "$dir/tmp/archive-keyring.gpg" --output "$tmp/Release" "$tmp/InRelease" 2>/dev/null ||
+        die "$suite InRelease: bad signature"
+
+    local packages=main/binary-all/Packages.xz sum
+    sum="$(awk -v p="$packages" '/^SHA256:/{s=1;next} /^[A-Za-z]/{s=0} s && $3 == p {print $1}' "$tmp/Release")"
+    [[ -n $sum ]] || die "no $packages in Release"
+    curl -fsSL -o "$tmp/Packages.xz" "$mirror/dists/$suite/$packages"
+    echo "$sum  $tmp/Packages.xz" | sha256sum -c --quiet - || die "Packages.xz: checksum mismatch"
+
+    local entry file debsum
+    entry="$(xz -dc "$tmp/Packages.xz" | awk -v RS= '/(^|\n)Package: ovmf\n/')"
+    file="$(sed -n 's/^Filename: //p' <<< "$entry")"
+    debsum="$(sed -n 's/^SHA256: //p' <<< "$entry")"
+    [[ -n $file && -n $debsum ]] || die "no ovmf in $suite"
+    msg "Downloading $(basename "$file")"
+    curl -fsSL -o "$tmp/ovmf.deb" "$mirror/$file"
+    echo "$debsum  $tmp/ovmf.deb" | sha256sum -c --quiet - || die "ovmf: checksum mismatch"
+
+    (cd "$tmp" && bsdtar -xf ovmf.deb && mkdir data && bsdtar -xf data.tar.* -C data)
+    rm -rf "$fw"; mkdir -p "$fw"
+    local f
+    for f in OVMF_CODE_4M.fd OVMF_CODE_4M.secboot.fd OVMF_VARS_4M.ms.fd; do
+        install -m644 "$tmp/data/usr/share/OVMF/$f" "$fw/$f" || die "ovmf has no $f"
+    done
+    basename "$file" > "$fw/source"
+    msg "Verified $(basename "$file")"
+}
+
+fetch() {
+    need
+    mkdir -p "$dir"
+    fetch_iso
+    fetch_firmware
+    rm -rf "$dir/tmp"
+}
+
+# ── boot ─────────────────────────────────────────────────────────────────────
+
+# secure: Secure Boot enforced (Debian's secboot build), else the same firmware without it, on the same variables
+qemu_base() {
+    local secure=$1
+    [[ -f $fw/OVMF_VARS_4M.ms.fd ]] || die "no firmware yet: ${0##*/} fetch"
+    [[ -f $vars ]] || install -m644 "$fw/OVMF_VARS_4M.ms.fd" "$vars"
+    [[ -f $disk ]] || qemu-img create -f qcow2 "$disk" "$size" >/dev/null
+    local code=$fw/OVMF_CODE_4M.fd
+    [[ $secure == 1 ]] && code=$fw/OVMF_CODE_4M.secboot.fd
+    # a failing disk: reading or writing these sectors gives an error
+    local drive="file=$disk,format=qcow2" bad i=0
+    if [[ -n ${OBLIO_VM_BAD_SECTORS:-} ]]; then
+        drive="driver=blkdebug,image.driver=qcow2,image.file.driver=file,image.file.filename=$disk"
+        for bad in $OBLIO_VM_BAD_SECTORS; do
+            drive+=",inject-error.$i.event=none,inject-error.$i.iotype=${bad%:*},inject-error.$i.sector=${bad#*:}"
+            i=$((i + 1))
+        done
+    fi
+    cmd=(
+        qemu-system-x86_64 -enable-kvm -machine q35,smm=on -cpu host -smp "$cpus" -m "$mem"
+        -global driver=cfi.pflash01,property=secure,value=on
+        -drive "if=pflash,format=raw,readonly=on,file=$code"
+        -drive "if=pflash,format=raw,file=$vars"
+        -drive "if=none,id=disk,$drive,discard=unmap,cache=$cache"
+        -device virtio-blk-pci,drive=disk,bootindex=1
+        -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22"
+        -device virtio-rng-pci
+        -pidfile "$pidfile" -monitor "unix:$monitor,server,nowait"
+        -device virtio-serial -chardev "socket,path=$qga,server=on,wait=off,id=qga"
+        -device virtserialport,chardev=qga,name=org.qemu.guest_agent.0
+    )
+    if [[ -n ${OBLIO_VM_EXTRA_DISK:-} ]]; then
+        cmd+=(-drive "if=none,id=extra,file=$OBLIO_VM_EXTRA_DISK,format=qcow2,discard=unmap,cache=$cache"
+              -device virtio-blk-pci,drive=extra)
+    fi
+    # a USB stick with this image on it, which the firmware starts first
+    if [[ -n ${OBLIO_VM_USB:-} ]]; then
+        cmd+=(-drive "if=none,id=stick,file=$OBLIO_VM_USB,format=raw,snapshot=on"
+              -device qemu-xhci,id=stickbus -device usb-storage,bus=stickbus.0,drive=stick,removable=on,bootindex=0)
+    fi
+}
+
+# the preseed with this machine's ssh key, packed as an extra initrd: Debian's installer reads /preseed.cfg from it
+preseed_initrd() {
+    local tmp=$dir/tmp/preseed pub
+    rm -rf "$tmp"; mkdir -p "$tmp" "$(dirname "$key")"
+    [[ -f $key ]] || ssh-keygen -q -t ed25519 -N '' -C oblio-workbench -f "$key"
+    pub="$(cat "$key.pub")"
+    sed "s|@SSH_KEY@|$pub|" "$here/preseed.cfg" > "$tmp/preseed.cfg"
+    bsdtar -xf "$iso" -C "$tmp" install.amd/vmlinuz install.amd/initrd.gz
+    (cd "$tmp" && bsdtar --format newc -cf - preseed.cfg | gzip -9 > preseed.gz)
+    cat "$tmp/install.amd/initrd.gz" "$tmp/preseed.gz" > "$tmp/initrd.gz"
+    kernel=$tmp/install.amd/vmlinuz initrd=$tmp/initrd.gz
+}
+
+# unattended: the installer's kernel started by the firmware itself, so the answers can go in; Secure Boot off for
+# that one boot only (the firmware won't start Debian's kernel without shim in front), on again for `run`
+install_auto() {
+    need
+    running && die "the VM is running: ${0##*/} stop"
+    [[ -f $iso ]] || die "no ISO yet: ${0##*/} fetch"
+    [[ ! -f $disk ]] || die "a VM disk exists: ${0##*/} reset first"
+    local kernel initrd cmd
+    preseed_initrd
+    qemu_base 0
+    cmd+=(
+        -kernel "$kernel" -initrd "$initrd"
+        -append "priority=critical console=ttyS0,115200n8"
+        -drive "if=none,id=cd,file=$iso,media=cdrom,readonly=on" -device ide-cd,drive=cd
+        -display none -serial "file:$dir/install.log" -no-reboot
+    )
+    msg "Installing Debian $release (unattended, about 10 minutes; progress: tail -f $dir/install.log)"
+    "${cmd[@]}"
+    rm -rf "$dir/tmp"
+    grep -q 'Requesting system poweroff\|reboot: Power down' "$dir/install.log" ||
+        die "the installer stopped before finishing: see $dir/install.log"
+    msg "Installed. Boot it with: ${0##*/} run"
+}
+
+install_manual() {
+    need
+    [[ -f $iso ]] || die "no ISO yet: ${0##*/} fetch"
+    local cmd
+    qemu_base 1
+    cmd+=(
+        -drive "if=none,id=cd,file=$iso,media=cdrom,readonly=on" -device ide-cd,drive=cd,bootindex=0
+        -device virtio-vga -display gtk,grab-on-hover=on
+    )
+    exec "${cmd[@]}"
+}
+
+run() {
+    need
+    running && die "already running (pid $(cat "$pidfile"))"
+    [[ -f $disk ]] || die "nothing installed: ${0##*/} install"
+    local cmd
+    qemu_base 1
+    if [[ ${OBLIO_VM_HEADLESS:-0} == 1 ]]; then
+        # the serial console: logged to a file, and a socket to type into (boot menu, passphrase prompts)
+        cmd+=(-display none -daemonize -serial chardev:console
+              -chardev "socket,id=console,path=$dir/console.sock,server=on,wait=off,logfile=$dir/console.log")
+        "${cmd[@]}"
+        msg "Running headless (console: $dir/console.log, shell: ${0##*/} ssh)"
+    else
+        # grab-on-hover: while the mouse is over the window the keyboard goes to the VM
+        cmd+=(-device virtio-vga -display gtk,grab-on-hover=on -device qemu-xhci -device usb-tablet)
+        exec "${cmd[@]}"
+    fi
+}
+
+vm_ssh() {
+    running || die "the VM isn't running: ${0##*/} run"
+    exec ssh -q -i "$key" -p "$ssh_port" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=5 oblio@127.0.0.1 "$@"
+}
+
+# guest-exec through the agent socket: start, wait, print stdout/stderr, return the exit code
+vm_exec() {
+    running || die "the VM isn't running"
+    [[ $# -gt 0 ]] || die "usage: ${0##*/} exec CMD"
+    python3 - "$qga" "$*" <<'PY'
+import base64, json, socket, sys, time
+sock = socket.socket(socket.AF_UNIX); sock.connect(sys.argv[1]); sock.settimeout(30)
+f = sock.makefile("rw")
+def call(cmd, args=None):
+    f.write(json.dumps({"execute": cmd, **({"arguments": args} if args else {})}) + "\n"); f.flush()
+    while True:
+        r = json.loads(f.readline())
+        if "return" in r or "error" in r:
+            return r
+call("guest-sync", {"id": 1})
+r = call("guest-exec", {"path": "/bin/sh", "arg": ["-c", sys.argv[2]], "capture-output": True})
+if "error" in r: sys.exit("guest agent: " + r["error"]["desc"])
+pid = r["return"]["pid"]
+while True:
+    s = call("guest-exec-status", {"pid": pid})["return"]
+    if s["exited"]: break
+    time.sleep(0.2)
+for k, out in (("out-data", sys.stdout), ("err-data", sys.stderr)):
+    if k in s: out.write(base64.b64decode(s[k]).decode(errors="replace"))
+sys.exit(s.get("exitcode", 0))
+PY
+}
+
+stop() {
+    running || { echo "not running"; return; }
+    # ACPI power button: the guest shuts down cleanly; then the process goes
+    printf 'system_powerdown\n' | timeout 3 nc -U -q1 "$monitor" >/dev/null 2>&1 ||
+        python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b'system_powerdown\n')" "$monitor"
+    local i
+    for i in $(seq 60); do running || { echo "stopped"; return; }; sleep 1; done
+    die "still running after 60 s (pid $(cat "$pidfile"))"
+}
+
+# states: qcow2's own snapshots for the disk, a copy for the UEFI variables
+save() {
+    local name=${1:?a name}
+    running && die "stop the VM first"
+    [[ -f $disk ]] || die "nothing installed"
+    qemu-img snapshot -l "$disk" | awk 'NR>2 {print $2}' | grep -qx "$name" && qemu-img snapshot -d "$name" "$disk"
+    qemu-img snapshot -c "$name" "$disk"
+    install -m644 "$vars" "$vars.$name"
+    msg "Saved as $name"
+}
+restore() {
+    local name=${1:?a name}
+    running && die "stop the VM first"
+    [[ -f $vars.$name ]] || die "no saved state $name (${0##*/} saved)"
+    qemu-img snapshot -a "$name" "$disk"
+    install -m644 "$vars.$name" "$vars"
+    msg "Back to $name"
+}
+
+case "${1:-}" in
+    fetch)   fetch ;;
+    save)    shift; save "$@" ;;
+    restore) shift; restore "$@" ;;
+    saved)   [[ -f $disk ]] && qemu-img snapshot -l "$disk" | awk 'NR>2 {print $2, $(NF-3), $(NF-2)}' ;;
+    install) install_auto ;;
+    manual)  install_manual ;;
+    run)     run ;;
+    ssh)     shift; vm_ssh "$@" ;;
+    exec)    shift; vm_exec "$@" ;;
+    stop)    stop ;;
+    reset)
+        running && die "the VM is running: ${0##*/} stop"
+        read -rp "Delete the Debian VM's disk, UEFI variables and logs? [y/N] " a
+        if [[ $a == [yY] ]]; then rm -f "$disk" "$vars" "$vars".* "$dir"/*.log; echo "deleted"; else echo "kept"; fi ;;
+    *)
+        sed -n '4,14p' "$0" | sed 's/^# //' >&2
+        exit 1 ;;
+esac

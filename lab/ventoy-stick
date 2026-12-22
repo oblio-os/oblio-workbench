@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Experiment: a USB stick made by Ventoy, as a file, with Oblio's ISO copied onto it: ventoy-stick
+# Laid out by hand from the files of the ventoy package, as its own tool does it (MBR): nothing of Ventoy runs here.
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+lab=$OBLIO_LAB; out=$lab/ventoy; mkdir -p "$out"; v=/opt/ventoy
+docker run --rm --privileged -v "$out:/out" -v "$v:/v:ro" -v "$lab/${STICK:-stick}/oblio.iso:/oblio.iso:ro" -e OWNER="$(id -u):$(id -g)" debian:trixie bash -euc '
+apt-get -qq update; apt-get -qq install -y exfatprogs xz-utils fdisk >/dev/null 2>&1
+for l in $(seq 0 31); do [ -e /dev/loop$l ] || mknod /dev/loop$l b 7 $l; done
+i=/out/new.img; rm -f $i; truncate -s 40G $i; n=$((40 * 1024 * 2048)); end=$((n - 65536))
+printf "label: dos\n2048,$((end - 2048)),7,*\n$end,65536,ef\n" | sfdisk -q $i
+dd if=/v/boot/boot.img of=$i bs=1 count=440 conv=notrunc status=none
+xzcat /v/boot/core.img.xz | dd of=$i bs=512 seek=1 count=2047 conv=notrunc status=none
+xzcat /v/ventoy/ventoy.disk.img.xz | dd of=$i bs=512 seek=$end count=65536 conv=notrunc status=none
+head -c 16 /dev/urandom | dd of=$i bs=1 seek=384 conv=notrunc status=none
+d=$(losetup -f --show -o $((2048 * 512)) --sizelimit $(((end - 2048) * 512)) $i); trap "umount /m 2>/dev/null; losetup -d $d" EXIT
+mkfs.exfat -L Ventoy $d >/dev/null; mkdir -p /m; mount -t exfat $d /m; cp /oblio.iso /m/oblio.iso; umount /m
+chown $OWNER $i; mv $i /out/ventoy.img'
+ls -lh "$out/ventoy.img"

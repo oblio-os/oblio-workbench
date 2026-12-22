@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# What can go wrong with the disk: hard-disk CASE
+#   cut-copy cut-parts cut-boot cut-late    the power goes out at that moment; then the same installation again
+#   bad-table bad-root bad-boot bad-read    the disk gives errors
+#   lie-root lie-boot lie-initrd                    the disk says all is well and keeps something else
+#   gone full                               the disk is pulled out; something fills it
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -uo pipefail
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB n=hd-$1
+go() { timeout 290 python3 installer-tests/person.py "$lab/$n" "$@" | cut -c1-230; }
+get='root:dmesg -n 1; cd /tmp; for f in neighbour win inside; do curl -fsSO http://10.0.2.2:8098/$f; done; . ./win'
+run='oblio-install --answers e 2>&1 | grep -aE "rror:|arning:|is installed|added:|gives errors|is gone|space left"'
+state='lsblk -nro NAME,PARTLABEL /dev/vda | grep -i oblio; mountpoint /mnt/oblio; ls /dev/mapper'
+off() { go 'root:systemctl poweroff --no-block' >/dev/null & for _ in $(seq 25); do kill -0 "$(cat "$lab/$n/qemu.pid" 2>/dev/null)" 2>/dev/null || return 0; sleep 1; done; echo "$n: STILL ON"; kill -9 "$(cat "$lab/$n/qemu.pid")"; }
+# every 32 MB from sector $2 on, $3 times
+bad() { for i in $(seq 0 $(($3 - 1))); do printf '%s:%s ' "$1" $(($2 + i * 65536)); done; }
+case $1 in
+cut-*)
+    SIZE=80G installer-tests/with-stick "$n"
+    crypt="ENCRYPT=no"; [ "$1" != cut-late ] || crypt="ENCRYPT=yes LUKS_PASS=oblio"
+    answers="(cat win; echo $crypt PARTS=tablets) > e"
+    go "$get; bash neighbour windows; $answers" 'root:bash neighbour sum "3 4" | sha256sum'
+    case $1 in cut-copy) at="Copying Oblio" more=6 ;; cut-parts) at="Adding oblio-tablets" more=1 ;; cut-boot) at="Installing the boot loader" more=2 ;; cut-late) at="Reading it all back" more=0 ;; esac
+    go "root:oblio-install --answers e" >/dev/null 2>&1 & p=$!
+    for _ in $(seq 1200); do grep -aq "$at" "$lab/$n/console.log" && break; sleep .1; done
+    sleep $more; kill -9 "$(cat "$lab/$n/qemu.pid")"; kill $p 2>/dev/null; echo "--- power cut $more s into: $(grep -a '==>' "$lab/$n/console.log" | tail -1 | tr -d '\r')"; sleep 1
+    KEEP=1 installer-tests/with-stick "$n"
+    go "$get; $answers" "root:$state" 'root:bash neighbour sum "3 4" | sha256sum' "root:$run" 'root:bash neighbour sum "3 4" | sha256sum; sgdisk -p /dev/vda | tail -7; efibootmgr | grep -ic oblio' \
+       'root:r=$(lsblk -pnro NAME,PARTLABEL /dev/vda | awk "\$2 == \"Oblio\" {print \$1}"); if cryptsetup isLuks $r; then printf oblio | cryptsetup open --key-file - $r t; r=/dev/mapper/t; fi; mount -o subvol=@ $r /mnt; mkdir -p /mnt/etc/systemd/system/getty.target.wants; ln -s /usr/lib/systemd/system/serial-getty@.service /mnt/etc/systemd/system/getty.target.wants/serial-getty@ttyS0.service; umount /mnt; [ ! -e /dev/mapper/t ] || cryptsetup close t' ;;
+bad-*)
+    case $1 in bad-table) s=$(bad write 34 1; echo "write:2 write:1") ;; bad-root) s=$(bad write 5900000 60) ;; bad-boot) s=$(bad write 1120000 60) ;; bad-read) s=$(bad read 5900000 60) ;; esac
+    OBLIO_VM_BAD_SECTORS=$s installer-tests/with-stick "$n"
+    go "$get; (cat win; echo DISK_USE=erase) > e" "root:time $run" 'root:dmesg | grep -aE "I/O error|rror" | grep -vE "ACPI|BIOS|MSR" | tail -2 | cut -c1-120' "root:$state" ;;
+lie-*)
+    installer-tests/with-stick "$n"
+    # overwrites the disk itself behind the file system's back, while the installer still has the good copy in memory
+    case $1 in lie-root) what='for i in $(seq 0 60); do dd if=/dev/urandom of=/dev/vda bs=1M count=1 seek=$((2900 + i * 20)) conv=notrunc oflag=direct status=none; done' ;;
+               lie-*) f=vmlinuz; [ $1 = lie-boot ] || f=initrd.img; what='o=$(filefrag -b4096 -v /mnt/oblio/boot/'$f'-* | awk "\$1 == \"0:\" {print \$4 + 0}"); dd if=/dev/urandom of=/dev/vda2 bs=4k count=1 seek=$((o + 5)) conv=notrunc oflag=direct status=none' ;; esac
+    go "$get; (cat win; echo DISK_USE=erase) > e; echo '$what' > lie" \
+       "root:(until grep -q 'Setting up snapshots' /var/log/oblio-install.log; do sleep .05; done; sync; bash inside bash /tmp/lie && echo LIED) & $run" "root:$state" "root:$run" ;;
+gone*) installer-tests/with-stick "$n"
+    go "$get; (cat win; echo DISK_USE=erase) > e" "root:(until grep -q 'Copying' /var/log/oblio-install.log; do sleep .05; done; sleep ${GONE_AFTER:-4}; echo 1 > \$(readlink -f /sys/block/vda/device/..)/remove; echo GONE) & time $run" "root:$state" ;;
+full) SIZE=80G installer-tests/with-stick "$n"
+    go "$get; bash neighbour windows; cp win e" 'root:bash neighbour sum "3 4" | sha256sum' \
+       "root:(until grep -q 'Copying' /var/log/oblio-install.log; do sleep .05; done; sleep 2; bash inside bash -c 'fallocate -l 54G /mnt/oblio/home/hog; dd if=/dev/urandom of=/mnt/oblio/home/hog2 bs=4M' 2>&1 | tail -3; echo FILLED) & $run" \
+       "root:$state" 'root:bash neighbour sum "3 4" | sha256sum' "root:$run" 'root:bash neighbour sum "3 4" | sha256sum; sgdisk -p /dev/vda | tail -7' ;;
+esac
+off

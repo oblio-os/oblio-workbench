@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Experiment: starts a lab VM and waits for ssh, typing the passphrase if the disk is encrypted.
+#   start NAME [ENTRY]     ENTRY: pick this line (1 = newest) of "Go back to an earlier state" in the boot menu
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+cd "$(dirname "$0")"; lab=$OBLIO_LAB; n=$1 entry=${2:-}
+luks=; case $n in luks*) luks=1 ;; esac
+kill -0 "$(cat "$lab/$n/qemu.pid" 2>/dev/null)" 2>/dev/null || ./lab vm "$n" run >/dev/null </dev/null
+steps=()
+if [ -n "$entry" ]; then
+    steps+=('wait:seconds|executed automatically in:40' 'send:\x1b[B\x1b[B' 'sleep:0.5' 'send:\r' 'wait:before |after :15' 'sleep:1')
+    for _ in $(seq 2 "$entry"); do steps+=('send:\x1b[B'); done
+    steps+=('sleep:0.5' 'dump' 'send:\r')
+fi
+[ -z "$luks" ] || steps+=('wait:unlock disk:90' 'sleep:0.5' 'send:oblio\r')
+[ ${#steps[@]} = 0 ] || timeout 150 python3 console.py "$lab/$n/console.sock" "${steps[@]}" > "$lab/logs/$n.console" || { tail -20 "$lab/logs/$n.console"; exit 1; }
+./lab up "$n"

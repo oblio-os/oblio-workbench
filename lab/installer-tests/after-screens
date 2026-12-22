@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# starts a disk the walkthrough installed, without the stick: unlocks and logs in on the screen, then checks everything
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+set -uo pipefail
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB n=scr-$1
+./lab vm "$n" run </dev/null >/dev/null; blind() { timeout 60 python3 installer-tests/person.py "$lab/$n" "$@"; }
+case $1 in
+french)  blind sleep:14 pic:a-unlock fr:é1a pic:b-typed keys:ret sleep:14 pic:c-login fr:oblio keys:ret sleep:1.5 fr:azqw1 keys:ret sleep:3 pic:d-in; pw=azqw1 ;;
+russian) blind sleep:14 pic:a-unlock type:secret keys:ret sleep:14 pic:c-login type:oblio keys:ret sleep:1.5 type:oblio keys:ret sleep:3 pic:d-in; pw=oblio ;;
+wifi)    blind sleep:16 pic:c-login; pw=oblio ;;
+esac
+[ "$1" = french ] && host=oblio; bash installer-tests/login.sh "$n" "${host:-x}" "$pw"
+./lab vm "$n" ssh 'apt-get autoremove -s 2>/dev/null | grep -c ^Remv; dpkg -l oblio-installer gum live-boot gdisk 2>/dev/null | grep ^ii; ls /usr/lib/oblio-installer /etc/profile.d/oblio-installer.sh 2>&1 | head -3
+  who; sudo ls /etc/NetworkManager/system-connections; cat /etc/modprobe.d/oblio-wifi*; sudo modprobe cfg80211; sleep 1; sudo iw reg get | grep -m1 country; sudo grep -c "" /var/log/oblio-install.log; sudo grep -rlE "azqw1|é1a|secret|rightpass" /var/log 2>/dev/null' 
+./lab vm "$n" stop

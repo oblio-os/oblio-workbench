@@ -1,0 +1,29 @@
+#!/bin/bash
+# Experiment (in a lab VM, as the user with sudo): the snapshots as 0.4 should keep them. One line, then problems.
+#   in-vm-check WHAT        WHAT: a note for the line
+l=$(sudo snapper --csvout --no-headers list --columns number,type,pre-number,cleanup,userdata,description)
+# description last: it has commas of its own
+# a pair is an update when either half is marked (as snapshot-label's trim counts)
+pairs() { awk -F, -v want="$1" '{ imp[$1] = ($5 ~ /important=yes/); type[$1] = $2; pre[$1] = $3; cl[$1] = $4 }
+    END { for (p in type) if (type[p] == "post" && cl[p] == "number") { u = imp[p] || imp[pre[p]]; if ((want == "u") == u) n++ } print n + 0 }' <<<"$l"; }
+U=$(pairs u) I=$(pairs i)
+last_pre=$(awk -F, '$2 == "pre" { d = $0; for (i = 1; i <= 5; i++) sub(/^[^,]*,/, "", d); x = $1 ": " d } END { print x }' <<<"$l")
+last_post=$(awk -F, '$2 == "post" { d = $0; for (i = 1; i <= 5; i++) sub(/^[^,]*,/, "", d); x = $1 ": " d } END { print x }' <<<"$l")
+menu=$(sudo grep -c '^menuentry' /boot/snapshots/menu.cfg 2>/dev/null); dirs=$(sudo ls /boot/snapshots 2>/dev/null | grep -c '^[0-9]')
+printf '%-34s U=%s I=%s | pre %-45s | post %-55s | menu %s dirs %s\n' "$1" "$U" "$I" "$last_pre" "$last_post" "${menu:-0}" "${dirs:-0}"
+# problems
+(( U <= 3 && I <= 3 )) || echo "  PROBLEM: more than 3 of a kind"
+awk -F, '$4 == "number" && ($6 == "apt" || $6 == "\"apt\"")' <<<"$l" | while IFS=, read -r n _; do
+    [[ $n -le ${OLDEST_LABELLED:-0} ]] || echo "  PROBLEM: snapshot $n has no name"; done
+# each pair: the post says what the pre says (", unfinished" may be added)
+awk -F, '{ d = $0; for (i = 1; i <= 5; i++) sub(/^[^,]*,/, "", d); desc[$1] = d; type[$1] = $2; pre[$1] = $3; imp[$1] = ($5 ~ /important=yes/) }
+    END { for (p in type) if (type[p] == "post" && (pre[p] in desc)) {
+        a = desc[pre[p]]; b = desc[p]; sub(/, unfinished"?$/, "", b); sub(/"$/, "", a); sub(/"$/, "", b)
+        if (a != b && a != "apt") print "  PROBLEM: pair " pre[p] "/" p " named differently: " desc[pre[p]] " / " desc[p]
+        if (imp[p] != imp[pre[p]] && a != "apt") print "  PROBLEM: pair " pre[p] "/" p " half marked as an update" } }' <<<"$l"
+# the boot menu's entries: each a snapshot that exists, titled with its name
+for d in $(sudo ls /boot/snapshots | grep '^[0-9]'); do grep -q "^$d," <<<"$l" || echo "  PROBLEM: /boot/snapshots/$d has no snapshot"; done
+[[ ${menu:-0} == "${dirs:-0}" ]] || echo "  PROBLEM: menu has $menu entries, /boot has $dirs"
+sudo grep -q "submenu 'Go back to an earlier state'" /boot/grub/grub.cfg || echo "  PROBLEM: no 'Go back to an earlier state' in the boot menu"
+[[ -z $(sudo dpkg --audit) ]] || echo "  note: dpkg --audit not empty"
+[[ ! -e /run/oblio-snapshot-label ]] || echo "  PROBLEM: /run/oblio-snapshot-label left behind"

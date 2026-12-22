@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Experiment: power cut before command number K of "oblio-rollback --yes 6" (cut.sh), then: does it start by itself?
+# If not: boot menu -> the snapshot -> does the rollback finish -> normal start.   cut-run K [BASE]
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+cd "$(dirname "$0")"; lab=$OBLIO_LAB; k=$1 base=${2:-kerns} n=cut$1; out=$lab/cuts/$k
+case $base in luks*) n=luks-cut$k ;; esac
+state='m=$(ls /usr/lib/modules | cut -d+ -f1 | paste -sd,); b=$(ls /boot | sed -n "s/^vmlinuz-//p" | cut -d+ -f1 | paste -sd,); i=$(ls /boot | sed -n "s/^initrd.img-//p" | cut -d+ -f1 | paste -sd,)
+echo "running=$(uname -r | cut -d+ -f1) system=$m boot=$b $([ "$m" = "$b" ] && [ "$b" = "$i" ] && echo MATCH || echo DIFFER) note=$(sudo test -e /boot/snapshots/rollback && echo yes || echo no) failed=$(systemctl --failed --no-legend | wc -l) leftovers=$(sudo find /boot -name "*oblio-new*" -o -name "rollback.new" | wc -l) grub=$(sudo sed -n "s/.*linux.*\/vmlinuz-\([0-9.]*\).*/\1/p" /boot/grub/grub.cfg | head -1) $(cat /proc/cmdline | grep -o "oblio.snapshot=.*")"'
+id() { timeout 6 ./lab vm $n ssh cat /proc/sys/kernel/random/boot_id 2>/dev/null; }
+newboot() { local i b; for i in $(seq "$1"); do b=$(id); [ -n "$b" ] && [ "$b" != "$old" ] && return 0; sleep 1; done; return 1; }
+{
+./lab clone $base $n && timeout 60 ./start $n || { echo "K=$k could not start"; exit 1; }
+old=$(id); ./lab vm $n ssh 'cat >/tmp/cut.sh' < cut.sh
+timeout 10 ./lab vm $n ssh "sudo systemd-run -q --setenv=BASH_ENV=/tmp/cut.sh --setenv=CUT=$k bash /usr/bin/oblio-rollback --yes 6"
+if newboot 28; then sleep 4; newboot 20; echo "K=$k default-start $(timeout 20 ./lab vm $n ssh "$state")"
+else
+    kill $(cat $lab/$n/qemu.pid); sleep 1; timeout 70 ./start $n 1 || { echo "K=$k MENU-START-FAILED"; exit 1; }
+    sleep 3; echo "K=$k default-start NO; snapshot: $(timeout 20 ./lab vm $n ssh "$state")"
+    timeout 20 ./lab vm $n ssh 'oblio-rollback --yes 2>&1 | tail -1'; timeout 60 ./lab vm $n stop >/dev/null; timeout 60 ./start $n
+    sleep 2; echo "K=$k after-finishing $(timeout 20 ./lab vm $n ssh "$state")"
+fi
+kill $(cat $lab/$n/qemu.pid); sleep 1; rm -rf "$lab/$n"
+} > $out 2>&1

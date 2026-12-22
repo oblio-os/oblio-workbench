@@ -1,0 +1,2 @@
+DISK=/dev/vda DISK_USE=free ENCRYPT=no KEYBOARD=us TIMEZONE=Europe/Bucharest HOST_NAME=winpc USERNAME=oblio USER_PASS=oblio
+KERNEL_ARGS="console=tty0 console=ttyS0,115200n8"

@@ -1,0 +1,16 @@
+#!/bin/bash
+# disk choices that can't work: each must be refused, and nothing on the disk may change
+cd /tmp; n="bash /tmp/neighbour"
+try() { { cat /tmp/win; echo "$2"; } > /tmp/a; oblio-install --answers /tmp/a > /tmp/o 2>&1; rc=$?; echo "REFUSE $1: rc=$rc $(grep -a error: /tmp/o | head -1 | sed 's/\x1b\[[0-9;]*m//g')"; }
+sum() { (head -c 200M /dev/vda; tail -c 2M /dev/vda; sfdisk -d /dev/vda) 2>&1 | sha256sum; }
+P="DISK_USE=parts EFI_PART=/dev/vda1"
+round() { local b; b=$(sum); "$@"; [ "$b" = "$(sum)" ] && echo "REFUSE   unchanged" || echo "REFUSE   DISK CHANGED"; }
+wipefs -qaf /dev/vda; sgdisk --zap-all /dev/vda >/dev/null 2>&1; wipefs -qaf /dev/vda; round try "empty, free space" X=
+$n mbr; round try "MBR, free space" X=; round try "MBR, parts" "$P BOOT_PART=/dev/vda1 ROOT_PART=/dev/vda1"
+$n full; round try "no room" X=
+$n efifull; round try "EFI full" X=
+$n windows
+round try "same twice" "$P BOOT_PART=/dev/vda3 ROOT_PART=/dev/vda3"; round try "EFI as system" "$P BOOT_PART=/dev/vda4 ROOT_PART=/dev/vda1"
+round try "missing one" "$P ROOT_PART=/dev/vda3"; round try "not there" "$P BOOT_PART=/dev/vda9 ROOT_PART=/dev/vda3"
+round try "small system" "$P BOOT_PART=/dev/vda3 ROOT_PART=/dev/vda4"; round try "NTFS as EFI" "DISK_USE=parts EFI_PART=/dev/vda4 BOOT_PART=/dev/vda2 ROOT_PART=/dev/vda3"
+round try "the stick's partition" "$P BOOT_PART=/dev/sda1 ROOT_PART=/dev/vda3"; round try "bad use" DISK_USE=maybe

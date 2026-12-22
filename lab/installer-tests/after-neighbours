@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# starts what neighbours installed, without the stick: after-neighbours windows|debian|parts|lvm
+. "$(dirname "$(readlink -f "$0")")/../../lib/env"
+cd "$(dirname "$0")/.."; lab=$OBLIO_LAB n=nb-$1; v() { if [ "$1" = ssh ]; then ./lab vm "$n" ssh 'bash -s' <<< "$2"; else ./lab vm "$n" "$@"; fi; }
+v run </dev/null >/dev/null
+unlock() { timeout 60 python3 installer-tests/person.py "$lab/$n" sleep:14 type:oblio keys:ret sleep:6; }
+[ "$1" != debian ] || unlock
+bash installer-tests/login.sh "$n" x oblio | grep -vE '^\['
+# the other system in the boot menu: Windows (pretend), or the Debian next to it
+[ "$1" = parts ] || [ "$1" = lvm ] || v ssh 'echo "boot menu: $(sudo grep -c "^menuentry .*osprober" /boot/grub/grub.cfg) other system(s): $(sudo grep "^menuentry .*osprober" /boot/grub/grub.cfg | cut -d"'"'"'" -f2 | paste -sd,)"; ls /etc/default/grub.d/'
+v ssh 'sudo debconf-show grub-efi-amd64 | grep removable; a=$(sudo sh -c "sha256sum /boot/efi/EFI/BOOT/*"); sudo dpkg-reconfigure -f noninteractive grub-efi-amd64 2>&1 | tail -1; [ "$a" = "$(sudo sh -c "sha256sum /boot/efi/EFI/BOOT/*")" ] && echo fallback folder as before; sudo ls /boot/efi/EFI'
+if [ "$1" = debian ]; then
+    v ssh 'b=$(sudo efibootmgr | sed -n "s/^Boot\(....\)\* debian.*/\1/p"); echo "Debian is entry $b"; sudo efibootmgr -qn $b; sudo systemctl reboot' ; sleep 5
+    for _ in $(seq 40); do v ssh true 2>/dev/null && break; sleep 1; done
+    v ssh '. /etc/os-release; echo "NOW IN: $PRETTY_NAME, failed [$(systemctl --failed --no-legend)], $(sudo mokutil --sb-state)"; sudo systemctl reboot'; sleep 3; unlock
+    for _ in $(seq 40); do v ssh true 2>/dev/null && break; sleep 1; done; v ssh '. /etc/os-release; echo "THEN IN: $PRETTY_NAME"'
+fi
+v stop

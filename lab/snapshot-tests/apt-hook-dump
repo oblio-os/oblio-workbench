@@ -1,0 +1,3 @@
+#!/bin/sh
+# Pre-Install-Pkgs hook: dump exactly what apt gives on stdin
+{ echo "=== PRE-INSTALL-PKGS (args: $*)"; cat; echo "=== history.log Commandline lines so far: $(grep -c ^Commandline /var/log/apt/history.log 2>/dev/null)"; } >> /log

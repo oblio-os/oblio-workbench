@@ -1,0 +1,6 @@
+Tests for the 0.4 snapshot plan (doc/system/UPDATES-AND-SNAPSHOTS.md, section 5). Throwaway containers only.
+apt-hooks.sh       what apt hands a Pre-Install-Pkgs hook (with apt-hook-dump), for every kind of change:
+                   docker run --rm -v "$PWD:/s" debian:trixie bash -c 'cp /s/apt-hook-dump /s/hook; bash /s/apt-hooks.sh; cat /log'
+snapper-counts.sh  3 update pairs + 3 install pairs, on a btrfs image; needs the template copied in as /s/template:
+                   cp "$OBLIO_SRC"/oblio-core/files/usr/share/snapper/config-templates/oblio template
+                   docker run --rm --privileged -v "$PWD:/s" debian:trixie bash /s/snapper-counts.sh; rm -f disk.img
