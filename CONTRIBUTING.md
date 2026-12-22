@@ -7,7 +7,7 @@ Thanks for wanting to work on Oblio. This repository is the way in: it's how the
 1. **Set up** with `./wb setup` (README).
 2. **Talk first about anything big**: open an issue in the repository it concerns. Oblio is deliberately slow and
    opinionated ([doc/PRINCIPLES.md](doc/PRINCIPLES.md)); a short conversation saves a long pull request.
-3. **Change it** in `src/<repository>`, on a branch of your fork.
+3. **Change it** in that repository's clone (`src/`, or next to the workbench), on a branch of your fork.
 4. **Test it in the lab**, never on your own machine: build, install or update a VM, check what you changed. Say in
    the pull request what you tested and how, and what you couldn't test.
 5. **Update the docs** in this repository's `doc/`: the part you changed ([doc/README.md](doc/README.md), "Keeping

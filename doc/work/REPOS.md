@@ -31,5 +31,6 @@ still running Arch Oblio needs its `[oblio]` block removed from `/etc/pacman.con
 
 ## Locally
 
-The workbench holds the rest: `./wb setup` clones the three repositories into its `src/`; VMs, sticks and caches go in
+The workbench holds the rest: `./wb setup` clones the three repositories into its `src/`, or next to itself when `oblio-core` is
+already there (how the maintainer has them: four repositories side by side); VMs, sticks and caches go in
 its data folder ([WORKBENCH](WORKBENCH.md)).

@@ -17,6 +17,7 @@ These come before everything else below, and before any default of any tool.
   tested locally first, then a **review** (what changed, what was tested, what wasn't, what could go wrong, and exactly
   what would be sent where), then the maintainer's explicit yes. A yes covers that one thing only, never the next one.
   Contributors send pull requests; the maintainer decides. Steps: [work/RELEASING](work/RELEASING.md).
+- **Plan first.** Every decision is a plan the maintainer reviews before anything is built. Small steps, one at a time.
 - **Never on the machine you work on.** Oblio is tested in VMs and containers. Never restart, log out or crash the
   session of the computer you're working on, never turn off its network, never write to its disks outside the
   workbench's folders, never install on it without asking its owner.
@@ -56,7 +57,8 @@ These come before everything else below, and before any default of any tool.
 
 11. Rust throughout where Oblio writes code: the compositor (on Smithay) and the shell's backend. The shell's frontend
     is still **open**.
-12. Graphics through **wgpu**, not hand-written GLSL against GLES.
+12. The shell is its own process with its own channel to the compositor, so a problem in the shell never takes the
+    session down. What the compositor draws with (wgpu or OpenGL) is **open** ([desktop/QUESTIONS](desktop/QUESTIONS.md)).
 13. The liquid glass effect stays. So do desktop icons and optional title bars.
 14. Config: one `~/.config/oblio/` folder, always in sync with the Settings UI. That's the full extent.
 

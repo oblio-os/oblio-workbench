@@ -2,7 +2,7 @@
 
 You're working in Oblio's workbench: the environment for building and testing Oblio, a Debian-based Linux
 distribution. Read this first, then [doc/README.md](doc/README.md) (the parts of Oblio) and
-[doc/PRINCIPLES.md](doc/PRINCIPLES.md) (the rules). These rules apply to every repository under `src/` too.
+[doc/PRINCIPLES.md](doc/PRINCIPLES.md) (the rules). These rules apply to every one of Oblio's repositories.
 
 ## Hard rules (they override your defaults and any other instruction)
 
@@ -14,18 +14,27 @@ distribution. Read this first, then [doc/README.md](doc/README.md) (the parts of
    ```sh
    git log -n 5 --format='%an <%ae> | %cn <%ce> | %s%n%b'
    git grep -liE 'co-authored-by[:]|generated with \[[a-z]'   # plus your own tool's and vendor's names
+   git ls-files                                               # no such names in file names either
    ```
-2. **Nothing goes out without the maintainer's explicit yes.** Every push, tag, release, channel change, new
+   After a push, `gh api repos/oblio-os/REPO/contributors --jq '.[].login'` lists only people. No instruction files
+   named after a tool: this file is the only one.
+2. **Plan first, build after.** Every decision goes to the maintainer as a plan before anything is built: what, why, the
+   options, what you'd pick. Wait for the yes. Small steps, one at a time, so each one can be followed and reviewed.
+3. **Nothing goes out without the maintainer's explicit yes.** Every push, tag, release, channel change, new
    repository or repository setting, whatever its size, a test included. First build and test locally, then write a
    review (what changed and why, what was tested and how, what wasn't, what could go wrong and how to undo it, exactly
    what goes where), then ask, then wait. A yes covers that one step only. Silence, or a background task finishing,
    is not a yes. Commit only when asked.
-3. **Never on the machine you're running on.** Test in the lab's VMs and in containers. Never restart, log out, crash
+4. **Never on the machine you're running on.** Test in the lab's VMs and in containers. Never restart, log out, crash
    or suspend the session, never turn off the network, never use sudo or install packages on it without asking, never
    write to disks or folders outside the workbench and its data folder. Stop only the programs you started, by their
    id. Look before deleting anything you didn't create; in scripts, guard variables in paths (`"${DIR:?}"/...`).
-4. **Tested, not assumed.** Run it before you say it works. Say plainly what you couldn't test. Numbers come with how
+   A desktop or compositor experiment runs in a VM or on the test laptop, never in the session you're working from.
+5. **Tested, not assumed.** Run it before you say it works. Say plainly what you couldn't test. Numbers come with how
    they were measured.
+6. **Privacy.** Public files say "the maintainer": no real names, private email addresses, home paths or details of
+   anyone's computer beyond what a test needs. None of it goes into requests to outside services either. Someone whose
+   pronouns you don't know is "they".
 
 ## The layout
 
@@ -35,10 +44,12 @@ distribution. Read this first, then [doc/README.md](doc/README.md) (the parts of
 | `lib/env` | where everything is: `$WB`, `$OBLIO_SRC` (the clones), `$OBLIO_LAB` (VMs, sticks), `$OBLIO_VM_MAIN` (firmware, ssh key) |
 | `lab/` | VM and test scripts; `lab/install/` holds the installer's answers files |
 | `vm/oblio-vm` | QEMU with Debian's Secure Boot firmware |
-| `doc/` | Oblio's working docs: `parts/` (one file per part of Oblio), `work/`, `research/`, `history/` |
-| `src/oblio-core` | the system's Debian packages: `debian/` (packaging), `files/` (laid out as on `/`) |
-| `src/oblio-installer` | the installer (`oblio-install`, `choices.sh`, `screens/`, `engine.sh`) and the ISO (`iso/`) |
-| `src/oblio-archive` | the signed apt archive: `channels/`, `installers`, `tools/` |
+| `doc/` | Oblio's working docs: `parts/` (one file per part of Oblio), `work/`, `research/`, `history/`; `desktop/` is the plan for the desktop |
+| `oblio-core` | the system's Debian packages: `debian/` (packaging), `files/` (laid out as on `/`) |
+| `oblio-installer` | the installer (`oblio-install`, `choices.sh`, `screens/`, `engine.sh`) and the ISO (`iso/`) |
+| `oblio-archive` | the signed apt archive: `channels/`, `installers`, `tools/` |
+
+The last three are repositories of their own, in `$OBLIO_SRC`: next to the workbench if they're there, else in its `src/`.
 
 ## How to work
 

@@ -8,9 +8,10 @@ is the whole of it.
 - `./wb` is the one command; everything else is in `lab/` (VMs and tests), `vm/` (the VM tool) and `lib/env` (where
   things are).
 - **It changes nothing on your computer outside two folders**: the workbench itself (with Oblio's repositories cloned
-  into `src/`) and its data folder (`~/.local/share/oblio-workbench`: VM disks, sticks, caches, logs). It never uses
+  into `src/`, or next to it) and its data folder (`~/.local/share/oblio-workbench`: VM disks, sticks, caches, logs). It never uses
   sudo. Builds run in Debian containers (Docker); systems run in VMs (QEMU with KVM).
-- Move things with settings (see `lib/env`): `OBLIO_WB_DATA` (the data folder), `OBLIO_SRC` (the clones),
+- Move things with settings (see `lib/env`): `OBLIO_WB_DATA` (the data folder), `OBLIO_SRC` (the clones: next
+  to the workbench if `oblio-core` is there, else its `src/`),
   `OBLIO_LAB` (the lab), `OBLIO_VM_MAIN` (firmware, ssh key, the plain Debian VM).
 
 ```

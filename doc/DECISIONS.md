@@ -11,7 +11,10 @@ changes, the line is rewritten and the change goes in "Changed" at the bottom.
 | Base: Debian stable (13, trixie). Debian stays Debian: Oblio adds packages, never replaces Debian's; no testing or unstable on users' machines; configuration through drop-ins only | PRINCIPLES 7-8 |
 | The core stands alone: a complete terminal system, no desktop forced | parts/CORE |
 | Releases only when stable, never on a date, never disrupting the user | work/RELEASES |
-| Desktop later: own compositor in Rust on Smithay, graphics through wgpu; glass, desktop icons and optional title bars stay; config in one `~/.config/oblio/`, synced with Settings, nothing beyond it | PRINCIPLES 11-14 |
+| Desktop later: own compositor in Rust on Smithay; glass, desktop icons and optional title bars stay; config in one `~/.config/oblio/`, synced with Settings, nothing beyond it | PRINCIPLES 11-14 |
+| The shell is a separate process with its own channel to the compositor: a problem in the shell never takes the session down (2026-12-22) | desktop/GOALS |
+| Oblio's releases stay a terminal system until there's a desktop worth using; it's tried in VMs first, then on the test laptop (2026-12-22) | desktop/README |
+| The desktop is planned in `doc/desktop/`, public like the other working docs (2026-12-22) | desktop/README |
 | `oblio-arch/` is the reference; new work goes in the new structure | research/ARCH-REFERENCE |
 
 ## The core
@@ -96,12 +99,15 @@ changes, the line is rewritten and the change goes in "Changed" at the bottom.
 | A friendlier undo (`oblio-update --undo`?) | parts/SNAPSHOTS 4 |
 | cron: keep Debian's default? | low priority |
 | Domain, CDN | later |
-| Flatpak's place; the shell's frontend; wgpu inside Smithay; the Rust toolchain for Oblio's own code | desktop phase |
+| How the shell's frontend is drawn (QML from Rust, or something else) | first big question: desktop/QUESTIONS 1 |
+| What the compositor draws with: wgpu or Smithay's OpenGL | second big question: desktop/QUESTIONS 2 |
+| Flatpak's place; the Rust toolchain for Oblio's own code | desktop phase |
 
 ## Changed
 
 | When | From | To |
 |---|---|---|
+| 2026-12-22 | Graphics through wgpu | open again: wgpu or OpenGL |
 | 2026-12-22 | No public docs until the foundation exists | working docs public in `oblio-workbench`; user docs later |
 | 2026-12-22 | `oblio-devtools` = build-essential and git | a full developer kit, Rust through rustup |
 | 2026-12-21 | os-prober off: other systems only from the firmware's boot menu | on when the installer finds another system (0.4.1 installer) |

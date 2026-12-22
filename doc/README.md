@@ -50,6 +50,7 @@ what was proven and what's open.
 | [RELEASING](work/RELEASING.md) | the steps for each kind of release, the footprint check |
 | [RELEASES](work/RELEASES.md) | what went out and how it was checked; the release model |
 | [TEST](work/TEST.md) | what isn't tested yet, what could go wrong, checklists for real hardware |
+| **desktop/** | **[the desktop](desktop/README.md)**: goals, open questions, ideas. A plan, not built yet |
 | **research/** | **facts behind the choices** |
 | [DISTROS](research/DISTROS.md) | what other distributions do, what Oblio took and left |
 | [DEBIAN](research/DEBIAN.md) | how Debian works: suites, updates, backports, support |
@@ -68,6 +69,6 @@ what was proven and what's open.
   result: into the part's doc. Something decided: DECISIONS. Something released: work/RELEASES. Something that couldn't
   be tested: work/TEST, the same day.
 - A doc describes what *is*. When something planned gets built, the plan is rewritten as a description; old plans are
-  deleted, not kept (git keeps them).
+  deleted, not kept (git keeps them). `desktop/` is where the one current plan lives until then.
 - Every claim about the code is checked against the code. Every number says how it was measured.
 - A new part of Oblio gets a new file in `parts/`, with the same header, and a line in the table above.

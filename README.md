@@ -32,7 +32,10 @@ That's all the setup there is. Reinstall your computer, clone again, and you're 
 3. Downloads Debian's VM firmware (with Microsoft's Secure Boot keys, as on a real PC) and Debian's installer image,
    both verified against Debian's signatures. About 800 MB, once.
 
-Nothing outside this folder and `~/.local/share/oblio-workbench` is touched.
+Rather have the repositories side by side? Clone oblio-core next to this folder first: `./wb` then uses that place for
+all of them instead of `src/`.
+
+Nothing outside this folder, the repositories' folder and `~/.local/share/oblio-workbench` is touched.
 
 ## Your first round
 
