@@ -59,7 +59,7 @@ what was proven and what's open.
 
 ## Where things stand (2026-12-22)
 
-- Released: oblio-core **0.4.1** (channel `oblio-dev`), installer **2026.12.22**.
+- Released: oblio-core **0.4.1** (channel `oblio-dev`, now `oblio-stable`), installer **2026.12.22**.
 - Built, not released: builds repeatable from any copy of the source; the full developer kit (0.4.2).
 - Next: real-hardware checks (work/TEST), then the desktop phase.
 

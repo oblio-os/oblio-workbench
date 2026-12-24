@@ -10,6 +10,12 @@ get built they get their own file in `parts/`, and the plan for them is deleted.
 |---|---|
 | [GOALS](GOALS.md) | why Oblio makes its own desktop, what's decided, what it should feel like |
 | [QUESTIONS](QUESTIONS.md) | what the plan still has to answer, the two big ones first, and the traps |
+| [RULES](RULES.md) | **every rule the desktop has today**, old and new, with a code for each, and what's still open |
+| [COMPOSITOR](COMPOSITOR.md) | the proposed philosophy, architecture and order of work for `oblio-compositor`, with every idea placed |
+| [WHO-DOES-WHAT](WHO-DOES-WHAT.md) | what the compositor does and what the shell does |
+| [SPACE](SPACE.md) | fixed and infinite desktops, the minimap, the free canvas: decided, proposed, open |
+| [STEP-1](STEP-1.md) | the plan for the first piece: the window logic of one fixed desktop |
+| [COMPOSITOR-RESEARCH](COMPOSITOR-RESEARCH.md) | what nine compositors and the big desktops do, with sources |
 | [IDEAS](IDEAS.md) | new concepts to explore; none of them promised |
 | [OLD-DESKTOP](OLD-DESKTOP.md) | the Arch-based desktop: what it did, and how to choose what carries over |
 | [DEBIAN-STACK](DEBIAN-STACK.md) | the versions Debian 13 offers, and what follows from them |

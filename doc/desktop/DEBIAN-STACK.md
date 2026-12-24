@@ -39,7 +39,7 @@ What follows from it:
   minimum supported versions, MSRV, move up often). **Check each crate's MSRV**; the choices are Debian's 1.85 (old
   crates), trixie-backports 1.99 (PRINCIPLES 7 allows backports only on a short, named list), or a pinned rustup
   toolchain inside the build container (the build tool isn't shipped to users, which matters for the principle).
-  This is the open "Rust toolchain for Oblio's own code" question.
+  Decided 2026-12-22: trixie-backports, inside the build container only.
 - **Mesa 25.0** is what the desktop draws through on most machines (OpenGL, or Vulkan through RADV/ANV/NVK); NVIDIA uses
   550's own drivers. Which of them the compositor uses is open: [QUESTIONS](QUESTIONS.md) 2.
 - **Xwayland**: Smithay has X11 window-manager support; niri uses `xwayland-satellite`, which is **not in Debian 13**

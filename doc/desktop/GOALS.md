@@ -13,13 +13,17 @@ break the rest. So **Oblio owns its desktop**.
 - **The shell is a separate process with its own channel to the compositor**, so a problem in the shell never takes
   the session down. (A crash of the compositor itself can still take running apps with it: it has to be the most
   careful code Oblio has.)
-- **The shell's backend is in Rust**, clearly separated from the frontend.
+- **The shell is written in Rust**, without QML or Qt ([why](QUESTIONS.md)). It's drawn with a framework of Oblio's own.
 - **These stay**: the liquid glass effect, desktop icons, optional title bars, tiled and floating modes.
 - **Config**: one `~/.config/oblio/` folder, always in sync with the Settings UI, and nothing beyond it.
 - **An environment, not only a window manager**: its own apps in time (files, terminal, calculator, calendar). Several
   repositories, split only when earned.
 
-Open: how the shell's frontend is drawn, and what the compositor draws with ([QUESTIONS](QUESTIONS.md)).
+- **The compositor is called `oblio-compositor`.**
+- **A desktop is fixed or infinite, and tiled or floating** ([SPACE](SPACE.md)). The old desktop is recreated first; the
+  infinite part comes after.
+
+Open: [QUESTIONS](QUESTIONS.md).
 
 ## The feel
 

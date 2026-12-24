@@ -31,7 +31,7 @@ explicit yes, given for that step only.
 5. Review → **(yes)** → `git tag vVERSION` (`~` becomes `_`, `:` becomes `%`), push the tag. `build.yml` builds and
    publishes an immutable release with `SHA256SUMS` and the channel lines in its notes.
 6. Check: a clean build of the tag here gives the same checksums as GitHub's.
-7. Review → **(yes)** → paste the lines into `oblio-archive/channels/oblio-dev`, `tools/in-container
+7. Review → **(yes)** → paste the lines into `oblio-archive/channels/oblio-stable`, `tools/in-container
    tools/test-archive`, commit, footprint check, push. The maintainer approves the signing run on GitHub.
 8. Check, as a machine would: in a clean Debian container, apt trusts the key and offers the new version.
 

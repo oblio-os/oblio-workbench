@@ -56,9 +56,9 @@ These come before everything else below, and before any default of any tool.
 ## The desktop (decided directions, details later)
 
 11. Rust throughout where Oblio writes code: the compositor (on Smithay) and the shell's backend. The shell's frontend
-    is still **open**.
+    is QML, bridged to Rust by CXX-Qt: stability first.
 12. The shell is its own process with its own channel to the compositor, so a problem in the shell never takes the
-    session down. What the compositor draws with (wgpu or OpenGL) is **open** ([desktop/QUESTIONS](desktop/QUESTIONS.md)).
+    session down. The compositor draws with OpenGL ES.
 13. The liquid glass effect stays. So do desktop icons and optional title bars.
 14. Config: one `~/.config/oblio/` folder, always in sync with the Settings UI. That's the full extent.
 

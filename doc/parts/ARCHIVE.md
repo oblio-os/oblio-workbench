@@ -8,7 +8,7 @@
 
 - **Packages are built once, never rebuilt.** `oblio-core`'s release run builds the `.deb`s and attaches them to an
   immutable GitHub release. The archive only collects them.
-- **A channel is a text file in git**: `channels/oblio-dev`, `channels/oblio-testing`, one line per package:
+- **A channel is a text file in git**: `channels/oblio-stable`, one line per package:
   `SOURCE VERSION FILE SHA256`. Adding a release = pasting the lines from the release notes, a reviewed commit. Moving
   a package from one channel to another (promotion) = copying lines. The history lives in git forever.
 - **Every push to `main` rebuilds the whole archive** from those files: download each listed `.deb`, check its
@@ -34,9 +34,18 @@ Layout: Debian's normal one, `pool/` + `dists/<channel>/main/binary-{amd64,all}/
 
 | Channel | For | State |
 |---|---|---|
-| `oblio-dev` | what's released now; machines follow it (`oblio-apt-source`) | oblio-core 0.4.1 |
-| `oblio-testing` | release candidates, later | empty |
-| `oblio-1` | what users run, once Oblio 1 is close | not created (decided 2026-12-18) |
+| `oblio-stable` | what's released; machines follow it (`oblio-apt-source`, from 0.4.2) | oblio-core 0.4.1 |
+| `oblio-dev` | its old name, a link to it: machines older than 0.4.2 read it, and move with a normal update | the same |
+| `oblio-testing` | nothing | empty |
+
+**`oblio-next`** is a separate archive (repository `oblio-next`): the newest commit of the compositor and the shell, built and
+signed without approval. Three things keep it away from stable:
+- its own key, which machines accept for that archive only; stable's key isn't there;
+- `NotAutomatic`, and a rule that `oblio-next on` puts in `/etc/apt/preferences.d` (priority 1): neither `oblio-update` nor
+  plain apt installs or updates anything from it;
+- versions like `0.1.0~git20261224103012.02a0232`, older than the real `0.1.0`, so stable always replaces them.
+
+Its key has no paper part and no passphrase. If it leaks: a new one, shipped through stable.
 
 ## 3. The key
 

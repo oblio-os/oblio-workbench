@@ -13,6 +13,19 @@ changes, the line is rewritten and the change goes in "Changed" at the bottom.
 | Releases only when stable, never on a date, never disrupting the user | work/RELEASES |
 | Desktop later: own compositor in Rust on Smithay; glass, desktop icons and optional title bars stay; config in one `~/.config/oblio/`, synced with Settings, nothing beyond it | PRINCIPLES 11-14 |
 | The shell is a separate process with its own channel to the compositor: a problem in the shell never takes the session down (2026-12-22) | desktop/GOALS |
+| The shell is drawn in QML with a Rust backend, bridged by CXX-Qt: stability first. Looked at again if the C++ around it keeps growing or panels misbehave on Debian's versions (2026-12-22) | desktop/QUESTIONS 1 |
+| The compositor is called `oblio-compositor` (2026-12-22) | desktop/GOALS |
+| The compositor draws with OpenGL ES through Smithay, with room for Vulkan later (2026-12-22) | desktop/COMPOSITOR |
+| A desktop is fixed or infinite, and tiled or floating. Fixed is the default. Each keeps its own arrangement and order (2026-12-22) | desktop/SPACE |
+| Infinite and tiled: space grows one screen at a time, the camera is free sideways and sticks to rows, down is more of the same desktop, and a minimap appears beyond the first screen (2026-12-22) | desktop/SPACE |
+| Every arrangement shares the camera, input and drawing, and keeps its own arranging rules (2026-12-22) | desktop/SPACE |
+| The window being used is in front of every other, whatever their modes (2026-12-22) | desktop/STEP-1 |
+| One desktop covers every screen; a screen extends it or mirrors another (2026-12-22) | desktop/STEP-1 |
+| A minimised window returns to its exact place, tiled too. With no window left, the keyboard goes to the desktop if icons are on (2026-12-22) | desktop/STEP-1 |
+| The compositor's code is a local repository, `oblio-compositor`, for now; built with Rust from trixie-backports, in a container (2026-12-22) | desktop/STEP-1 |
+| Order: recreate the old desktop first on one fixed screen, without its scrolling layout, then infinite and tiled, the free canvas last and only if it survives weeks of real use (2026-12-22) | desktop/SPACE |
+| The overview can close, minimise, restore and move windows between desktops, with undo (2026-12-22) | desktop/COMPOSITOR |
+| Super+Tab: a tap goes to the last window, holding shows the order opened (2026-12-22) | desktop/COMPOSITOR |
 | Oblio's releases stay a terminal system until there's a desktop worth using; it's tried in VMs first, then on the test laptop (2026-12-22) | desktop/README |
 | The desktop is planned in `doc/desktop/`, public like the other working docs (2026-12-22) | desktop/README |
 | `oblio-arch/` is the reference; new work goes in the new structure | research/ARCH-REFERENCE |
@@ -79,7 +92,7 @@ changes, the line is rewritten and the change goes in "Changed" at the bottom.
 | GitHub organization `oblio-os`; several repositories, split only when earned | work/REPOS |
 | Archive: `apt-ftparchive` from channel files in git; packages built once as immutable release assets; GitHub Pages | parts/ARCHIVE |
 | Key: Ed25519 certify-only primary on paper only (no hardware key); Ed25519 signing subkey only in GitHub's secret | parts/ARCHIVE 3 |
-| Channels: `oblio-dev` now; `oblio-1` when Oblio 1 is close; previews through `oblio-testing` | parts/ARCHIVE 2 |
+| Channels: `oblio-stable` for every machine, each version approved; `oblio-next` for the newest work, built without approval, in an archive of its own with its own key. `oblio-update` only ever installs stable | parts/ARCHIVE 2 |
 | No domain for now: github.io, moved later through `oblio-apt-source` | parts/ARCHIVE 4 |
 | Two kinds of docs. The **working docs** (how Oblio is built, every part of it) are public now, in `oblio-workbench`'s `doc/`, kept current with every change across all repositories. **User docs** (how to use Oblio) come later, at the front of the OS, once there's something solid | work/REPOS |
 | `oblio-workbench`: its own public repository, the standard way in for anyone working on Oblio: clone, `./wb setup`, ready. README, CONTRIBUTING, a vendor-neutral AGENTS.md; anyone can extend it | work/REPOS |
@@ -99,15 +112,14 @@ changes, the line is rewritten and the change goes in "Changed" at the bottom.
 | A friendlier undo (`oblio-update --undo`?) | parts/SNAPSHOTS 4 |
 | cron: keep Debian's default? | low priority |
 | Domain, CDN | later |
-| How the shell's frontend is drawn (QML from Rust, or something else) | first big question: desktop/QUESTIONS 1 |
-| What the compositor draws with: wgpu or Smithay's OpenGL | second big question: desktop/QUESTIONS 2 |
-| Flatpak's place; the Rust toolchain for Oblio's own code | desktop phase |
+| The details of the infinite desktop: reaching other desktops, when space goes away, switching to fixed | desktop/SPACE |
+| Flatpak's place | desktop phase |
 
 ## Changed
 
 | When | From | To |
 |---|---|---|
-| 2026-12-22 | Graphics through wgpu | open again: wgpu or OpenGL |
+| 2026-12-22 | Graphics through wgpu | OpenGL ES through Smithay |
 | 2026-12-22 | No public docs until the foundation exists | working docs public in `oblio-workbench`; user docs later |
 | 2026-12-22 | `oblio-devtools` = build-essential and git | a full developer kit, Rust through rustup |
 | 2026-12-21 | os-prober off: other systems only from the firmware's boot menu | on when the installer finds another system (0.4.1 installer) |
@@ -116,4 +128,5 @@ changes, the line is rewritten and the change goes in "Changed" at the bottom.
 | 2026-12-20 | Root account locked | one password with a "same for root" box |
 | 2026-12-19 | `ID=oblio`, `ID_LIKE=debian` | `ID=debian`, the name through `oblio-branding` |
 | 2026-12-19 | An `oblio-settings` package | none until the desktop |
+| 2026-12-24 | `oblio-dev` for machines, `oblio-testing` for previews, `oblio-1` later | `oblio-stable` and `oblio-next` |
 | 2026-12-18 | An `oblio-1` channel from the start | removed until Oblio 1 is close |
