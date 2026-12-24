@@ -16,7 +16,7 @@ vm() {
     local n=$1; shift
     # its shortcuts to the shared firmware and ssh key, made fresh each time: they survive the data folder moving
     [ ! -d "$lab/$n" ] || { ln -sfn "$main/firmware" "$lab/$n/firmware"; ln -sfn "$main/ssh" "$lab/$n/ssh"; }
-    OBLIO_VM_DIR=$lab/$n OBLIO_VM_SSH_PORT=$((2300 + $(cksum <<<"$n" | cut -d' ' -f1) % 500)) OBLIO_VM_HEADLESS=1 OBLIO_VM_CACHE=unsafe "$vmtool" "$@"
+    OBLIO_VM_DIR=$lab/$n OBLIO_VM_SSH_PORT=$((2300 + $(cksum <<<"$n" | cut -d' ' -f1) % 500)) OBLIO_VM_HEADLESS=${OBLIO_VM_HEADLESS:-1} OBLIO_VM_CACHE=unsafe "$vmtool" "$@"
 }
 mkvm() { mkdir -p "$lab/$1"; ln -sfn "$main/firmware" "$lab/$1/firmware"; ln -sfn "$main/ssh" "$lab/$1/ssh"; }
 up() { local _; for _ in $(seq 60); do vm "$1" ssh true 2>/dev/null && return; sleep 1; done; echo "$1: no ssh after 60 tries" >&2; return 1; }

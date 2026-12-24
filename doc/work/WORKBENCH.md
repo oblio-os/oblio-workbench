@@ -77,6 +77,24 @@ and `ö`), `luks` (encrypted, Romanian keyboard), `fr` (French keyboard and lang
 (makes a pretend other system on the disk), `wifi-ap` (a simulated Wi-Fi network), `fakecard` (a pretend NVIDIA card),
 `refuse`, `refuse2` (choices that must be refused, disk unchanged), `inside`.
 
+### Working on the desktop while it runs
+
+`lab/live` is a VM with Oblio's desktop in it. You change the compositor or the shell here, and swap them in there.
+
+| Command | Does |
+|---|---|
+| `./wb live new FROM` | makes it, once, from any installed Oblio (needs `./wb build core`). To start over: `./wb rm live` first |
+| `./wb live` | opens it in a window. The desktop starts by itself. What you do in it stays, like on a real computer. The terminal you started it from waits: change the code, press Enter there, and it's in the VM |
+| `./wb live swap` | the same as that Enter, from another terminal: builds what changed (as Debian programs, in a container) and puts it in, while it runs |
+| `./wb live log` | what the desktop had to say since it started |
+| `./wb live stop` | powers it off |
+
+- Only what changed starts again. A new shell closes nothing. A new compositor closes the apps that can't reconnect: terminals and
+  other Qt 6 apps can, Firefox can't.
+- Code that doesn't build never gets there. A program that stops right after it starts gives way to the last one that worked.
+- `oblio-session` holds the desktop together, so a new one waits until you log out.
+- After a new compositor, windows are back, but not in their places.
+
 Typical round after changing oblio-core:
 ```
 ./wb build core && ./wb build stick

@@ -39,6 +39,8 @@ The lab (VMs with Secure Boot on, under QEMU)
   try [installed]         the installer in a window, to click through by hand
   archive [DEB...]        a local Oblio archive with these packages (default: core's build), signed with a lab key
   serve                   serve that archive to the VMs (http://10.0.2.2:8099)
+  live new FROM           a VM to work on the desktop in, from VM FROM
+  live                    open it, change the code, press Enter: the change is in it, while it runs
   update NAME FROM        a copy of VM FROM updates from the local archive with oblio-update, then checks
   vms                     the lab VMs and their size
   rm NAME...              delete lab VMs
@@ -155,6 +157,7 @@ vm)     "$lab/lab" vm "$@" ;;
 try)    "$lab/try-installer" "$@" ;;
 archive) if [ $# = 0 ]; then set -- "$OBLIO_SRC"/oblio-core/build/*.deb; fi; "$lab/lab" archive "$@" ;;
 serve)  "$lab/lab" serve ;;
+live)   "$lab/live" "$@" ;;
 update) [ $# -ge 2 ] || die "usage: ./wb update NAME FROM"; [ -d "$OBLIO_LAB/archive/public" ] || die "no local archive yet: ./wb archive"
         web=
         curl -s -o /dev/null http://127.0.0.1:8097/ || { python3 -m http.server -b 127.0.0.1 -d "$OBLIO_LAB/archive/public" 8097 >/dev/null 2>&1 & web=$!; sleep 1; }

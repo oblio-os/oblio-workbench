@@ -4,7 +4,8 @@
 # usage: oblio-vm fetch      download Debian 13's installer and Debian's VM firmware, both verified
 #        oblio-vm install    unattended install of plain Debian 13 (answers: preseed.cfg), then power off
 #        oblio-vm manual     boot the installer by hand, with Secure Boot on
-#        oblio-vm run        boot the installed system, Secure Boot on (OBLIO_VM_HEADLESS=1: no window)
+#        oblio-vm run        boot the installed system, Secure Boot on (OBLIO_VM_HEADLESS=1: no window;
+#                            OBLIO_VM_SCREEN=1 too: a screen that nobody sees, for desktop tests)
 #        oblio-vm ssh [CMD]  a shell (or CMD) in the running VM
 #        oblio-vm exec CMD   run CMD as root through the guest agent: works when the VM's network doesn't
 #        oblio-vm stop       power the running VM off
@@ -181,7 +182,7 @@ qemu_base() {
         -device virtio-blk-pci,drive=disk,bootindex=1
         -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$ssh_port-:22"
         -device virtio-rng-pci
-        -pidfile "$pidfile" -monitor "unix:$monitor,server,nowait"
+        -pidfile "$pidfile" -monitor "unix:$monitor,server,nowait" -qmp "unix:$dir/qmp.sock,server,nowait"
         -device virtio-serial -chardev "socket,path=$qga,server=on,wait=off,id=qga"
         -device virtserialport,chardev=qga,name=org.qemu.guest_agent.0
     )
@@ -251,15 +252,18 @@ run() {
     [[ -f $disk ]] || die "nothing installed: ${0##*/} install"
     local cmd
     qemu_base 1
+    # a screen and a mouse
+    local screen=(-device virtio-vga,xres=1280,yres=800 -device qemu-xhci -device usb-tablet)
     if [[ ${OBLIO_VM_HEADLESS:-0} == 1 ]]; then
         # the serial console: logged to a file, and a socket to type into (boot menu, passphrase prompts)
         cmd+=(-display none -daemonize -serial chardev:console
               -chardev "socket,id=console,path=$dir/console.sock,server=on,wait=off,logfile=$dir/console.log")
+        [[ ${OBLIO_VM_SCREEN:-0} == 0 ]] || cmd+=("${screen[@]}")
         "${cmd[@]}"
         msg "Running headless (console: $dir/console.log, shell: ${0##*/} ssh)"
     else
         # grab-on-hover: while the mouse is over the window the keyboard goes to the VM
-        cmd+=(-device virtio-vga -display gtk,grab-on-hover=on -device qemu-xhci -device usb-tablet)
+        cmd+=(-display gtk,grab-on-hover=on "${screen[@]}")
         exec "${cmd[@]}"
     fi
 }
@@ -343,6 +347,6 @@ case "${1:-}" in
         read -rp "Delete the Debian VM's disk, UEFI variables and logs? [y/N] " a
         if [[ $a == [yY] ]]; then rm -f "$disk" "$vars" "$vars".* "$dir"/*.log; echo "deleted"; else echo "kept"; fi ;;
     *)
-        sed -n '4,14p' "$0" | sed 's/^# //' >&2
+        sed -n '4,15p' "$0" | sed 's/^# //' >&2
         exit 1 ;;
 esac

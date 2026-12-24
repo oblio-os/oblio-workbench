@@ -1,0 +1,20 @@
+# Runs in the VM of lab/live: puts the new programs in place and starts again what they replace. Names as arguments.
+parts=/usr/libexec/oblio
+sudo mv "$parts"/new/* "$parts/" && sudo rmdir "$parts/new" || exit 1
+pgrep -x oblio-session >/dev/null || { echo "The desktop isn't running: it starts with the new ones."; exit; }
+case " $* " in *" oblio-session "*) echo "oblio-session is new too. It holds everything, so it changes only when you log out." ;; esac
+case " $* " in
+*" oblio-compositor "*) name=oblio-compositor ;;    # the shell starts again with it
+*" oblio-shell "*) name=oblio-shell ;;
+*) exit 0 ;;
+esac
+# the system keeps 15 letters of a name
+now() { pgrep -x "${name:0:15}"; }
+old=$(now); pkill -x "${name:0:15}"
+for _ in $(seq 50); do new=$(now); [ -n "$new" ] && [ "$new" != "$old" ] && break; sleep 0.1; done
+sleep 2
+if [ -n "$new" ] && [ "$(now)" = "$new" ] && [ "$(sudo readlink "/proc/$new/exe")" = "$parts/$name" ]; then echo "The new $name is running."; exit; fi
+sleep 3
+echo "The new $name doesn't work. Its last words:"; grep -av '^qt\.\|^kf\.' ~/.local/state/oblio/desktop.log | tail -8
+case $(sudo readlink "/proc/$(now)/exe") in *deleted*) echo "The one before it is running again." ;; esac
+exit 1

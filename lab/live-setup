@@ -1,0 +1,20 @@
+# Runs in the VM of lab/live, once: Oblio's packages as they were just built, the desktop, and no login.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+cd /tmp/core
+have=(); for deb in *.deb; do [ "$(dpkg-query -W -f '${db:Status-Status}' "${deb%%_*}" 2>/dev/null || true)" = installed ] && have+=("./$deb"); done
+sudo apt-get -qq update
+sudo -E apt-get -qq -y install "${have[@]}" >/dev/null
+oblio-next on < <(yes) >/tmp/on.log 2>&1 || { tail -20 /tmp/on.log; exit 1; }
+sudo -E apt-get -qq -y --no-install-recommends install firefox-esr >/dev/null
+sudo mkdir -p /etc/systemd/system/getty@tty1.service.d ~/.config/fish/conf.d
+sudo chown -R "$USER:" ~/.config
+sudo tee /etc/systemd/system/getty@tty1.service.d/live.conf >/dev/null <<'U'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin oblio --noclear %I $TERM
+U
+cat > ~/.config/fish/conf.d/live.fish <<'F'
+# the desktop starts by itself on the first screen. When it ends you're in the terminal: "exit" starts it again
+if status is-login; and test (tty) = /dev/tty1; oblio-desktop; end
+F

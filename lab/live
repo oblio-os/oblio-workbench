@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A VM with Oblio's desktop in it, to work on the compositor and the shell while it runs.
+#   live new FROM    make it, from VM FROM (stopped; any installed Oblio). Needs ./wb build core
+#   live             open it in a window. The desktop starts by itself. It keeps what you do in it. Then Enter, in the
+#                    terminal you started it from, does what swap does
+#   live swap        build what you changed and swap it in, while it runs. Terminals stay open
+#   live log         what the desktop has to say
+#   live stop        power it off
+#
+# Only what changed starts again: with a new shell, no app closes. A new compositor closes the apps that can't reconnect
+# (terminals and other Qt 6 apps can). When a new one doesn't work, oblio-session goes back to the last one that did.
+. "$(dirname "$(readlink -f "$0")")/../lib/env"
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); lab=$OBLIO_LAB
+# one for each folder with sources: cargo would take two clones for the same one, and not build what differs
+build=$OBLIO_WB_DATA/live-build/$(cksum <<<"$OBLIO_SRC" | cut -d' ' -f1)
+parts=/usr/libexec/oblio
+die() { printf '\e[31merror:\e[0m %s\n' "$*" >&2; exit 1; }
+msg() { printf '\e[1m==> %s\e[0m\n' "$*"; }
+vm() { OBLIO_VM_MEM=${OBLIO_VM_MEM:-4G} "$here/lab" vm live "$@"; }
+running() { [ -f "$lab/live/qemu.pid" ] && kill -0 "$(cat "$lab/live/qemu.pid")" 2>/dev/null; }
+
+# both, as Debian programs, in $build/out. The first time takes a while, then only what changed is built
+build() {
+    local r needs=$build/needs
+    mkdir -p "$OBLIO_WB_DATA/live-build/cargo" "$build"/{oblio-compositor,oblio-shell,out}; rm -rf "$needs"
+    for r in oblio-compositor oblio-shell; do
+        [ -f "$OBLIO_SRC/$r/debian/control" ] || die "$r isn't in $OBLIO_SRC"
+        mkdir -p "$needs/$r/debian"; cp "$OBLIO_SRC/$r"/debian/control "$needs/$r/debian/"
+    done
+    docker build -q -t oblio-live -f "$here/live-image/Dockerfile" "$needs" >"$lab/logs/live-image" 2>&1 ||
+        { tail -20 "$lab/logs/live-image"; die "the build image doesn't build"; }
+    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CARGO_HOME=/cargo -e CARGO_PROFILE_DEV_DEBUG=line-tables-only \
+        -v "$OBLIO_SRC/oblio-compositor:/src/oblio-compositor:ro" -v "$OBLIO_SRC/oblio-shell:/src/oblio-shell:ro" \
+        -v "$OBLIO_WB_DATA/live-build/cargo:/cargo" -v "$build:/build" oblio-live bash -euc '
+            for r in oblio-compositor oblio-shell; do
+                (cd /src/$r && cargo build -q --workspace --bins --locked --target-dir /build/$r)
+            done
+            cp -p /build/oblio-compositor/debug/oblio-{compositor,session} /build/oblio-shell/debug/oblio-shell /build/out/'
+}
+
+swap() {
+    running || die "it isn't running: ./wb live"
+    msg "Building"
+    build
+    local new
+    new=$(cd "$build/out" && vm ssh "cd $parts && sha256sum oblio-*" | sha256sum -c 2>/dev/null | sed -n 's/: FAILED.*//p' || true)
+    [ -n "$new" ] || { echo "Nothing changed."; return; }
+    msg "Swapping in: ${new//$'\n'/, }"
+    # shellcheck disable=SC2086  # one name each
+    tar -C "$build/out" -cf - $new | vm ssh "sudo rm -rf $parts/new; sudo mkdir $parts/new && sudo tar --no-same-owner -C $parts/new -xf -"
+    # shellcheck disable=SC2086
+    vm ssh 'bash -s' -- $new < "$here/live-swap"
+}
+
+make() {
+    local from=${1:?usage: ./wb live new FROM} debs
+    [ -f "$lab/$from/disk.qcow2" ] || die "no VM $from: ./wb vms lists them"
+    [ ! -f "$lab/live/disk.qcow2" ] || die "it exists already. To start over: ./wb rm live"
+    debs=("$OBLIO_SRC"/oblio-core/build/*.deb); [ -f "${debs[0]}" ] || die "build core first: ./wb build core"
+    msg "Building"; build
+    msg "Making the VM"
+    "$here/lab" clone "$from" live; vm run >/dev/null </dev/null; "$here/lab" up live
+    tar -C "$OBLIO_SRC/oblio-core/build" -cf - "${debs[@]##*/}" | vm ssh 'mkdir -p /tmp/core && tar -C /tmp/core -xf -'
+    vm ssh 'bash -s' < "$here/live-setup"
+    swap
+    vm stop
+    open
+    # the first start writes the settings, with a browser that Debian doesn't have
+    vm ssh 'bash -c "until [ -s ~/.config/oblio/desktop-settings.toml ]; do sleep 0.2; done; sed -i \"s/^browser = .*/browser = \\\"firefox-esr\\\"/\" ~/.config/oblio/desktop-settings.toml"'
+}
+
+open() {
+    ! running || die "it's open already"
+    [ -f "$lab/live/disk.qcow2" ] || die "it isn't made yet: ./wb live new FROM"
+    OBLIO_VM_MEM=${OBLIO_VM_MEM:-4G} OBLIO_VM_HEADLESS=${OBLIO_VM_HEADLESS:-0} OBLIO_VM_SCREEN=1 setsid "$here/lab" vm live run > "$lab/logs/live" 2>&1 </dev/null &
+    "$here/lab" up live || { tail "$lab/logs/live"; exit 1; }
+    vm ssh 'bash -c "for _ in {1..100}; do pgrep -x oblio-shell >/dev/null && exit; sleep 0.2; done; exit 1"' ||
+        echo "The desktop didn't start. Why: ./wb live log"
+}
+
+# stays in the terminal while the VM is open
+work() {
+    local key st
+    echo "It's open. The code is in $OBLIO_SRC/oblio-compositor and $OBLIO_SRC/oblio-shell."
+    while running; do
+        printf '\n\e[1mSave your change, then press Enter HERE to see it in the VM. q and Enter: power off.\e[0m '
+        # a second at a time, to notice when the window is closed
+        while st=0; read -r -t 1 key || st=$?; [ "$st" -gt 128 ]; do running || break 2; done
+        [ "$st" = 0 ] || { echo; return; }
+        # on its own: when it fails, this goes on
+        if [ "$key" = q ]; then vm stop; return; else "$here/live" swap </dev/null || true; fi
+    done
+    echo; echo "The VM is closed."
+}
+
+case ${1:-} in
+'')   open </dev/null; work ;;
+new)  make "${2:-}" ;;
+swap) swap ;;
+log)  vm ssh 'cat ~/.local/state/oblio/desktop.log' ;;
+stop) vm stop ;;
+*)    sed -n '4,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
