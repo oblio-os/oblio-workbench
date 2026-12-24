@@ -45,6 +45,7 @@ what was proven and what's open.
 | [PRINCIPLES](PRINCIPLES.md) | the hard rules, what Oblio is, how the work is done |
 | [DECISIONS](DECISIONS.md) | everything decided, by topic; what's open; what changed |
 | **work/** | **how the work is done** |
+| [DESKTOP](work/DESKTOP.md) | changing the desktop on a computer that runs Oblio, and going back to the official one |
 | [WORKBENCH](work/WORKBENCH.md) | this repository: setting up, building, the lab, the test scripts |
 | [REPOS](work/REPOS.md) | Oblio's repositories and their settings |
 | [RELEASING](work/RELEASING.md) | the steps for each kind of release, the footprint check |

@@ -11,9 +11,9 @@ cd ~/oblio
 
 That's all the setup there is. Reinstall your computer, clone again, and you're back where you were.
 
-> **Oblio** is a calm, stable Linux distribution built on Debian 13, with its own desktop to come. Today it's a
+> **Oblio** is a calm, stable Linux distribution built on Debian 13, with its own desktop in the making. Today it's a
 > complete base system: installed from a USB stick, updated from a signed archive, every update undoable.
-> It's a development preview: no desktop yet.
+> It's a development preview, and the desktop isn't stable yet: [how to change it](doc/work/DESKTOP.md).
 
 ## What you need
 

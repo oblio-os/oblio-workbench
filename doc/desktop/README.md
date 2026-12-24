@@ -1,6 +1,6 @@
 # The desktop
 
-> **What it is:** the planning of Oblio's own desktop. Nothing is built yet.  
+> **What it is:** the planning of Oblio's own desktop. The first version is in the `oblio-next` channel.  
 > **Connects to:** [Core](../parts/CORE.md) (what it can rely on) · [Archive](../parts/ARCHIVE.md) (how it will arrive)
 
 The other docs describe what *is*. This folder is the exception: it holds a plan while there's one to make. As pieces
@@ -38,4 +38,4 @@ get built they get their own file in `parts/`, and the plan for them is deleted.
 - First in VMs. Then on the test laptop (AMD and NVIDIA graphics together, a 165 Hz screen): the only real hardware
   there is, and the machine the old desktop's numbers were measured on.
 - Never in the session of the computer you work on.
-- Code is written and built on the development computer and sent to the laptop, not written there.
+- Code can be written and built on the machine it runs on: [Working on the desktop](../work/DESKTOP.md).

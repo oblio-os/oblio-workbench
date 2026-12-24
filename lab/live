@@ -68,8 +68,6 @@ make() {
     swap
     vm stop
     open
-    # the first start writes the settings, with a browser that Debian doesn't have
-    vm ssh 'bash -c "until [ -s ~/.config/oblio/desktop-settings.toml ]; do sleep 0.2; done; sed -i \"s/^browser = .*/browser = \\\"firefox-esr\\\"/\" ~/.config/oblio/desktop-settings.toml"'
 }
 
 open() {

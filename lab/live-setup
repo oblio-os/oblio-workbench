@@ -6,7 +6,6 @@ have=(); for deb in *.deb; do [ "$(dpkg-query -W -f '${db:Status-Status}' "${deb
 sudo apt-get -qq update
 sudo -E apt-get -qq -y install "${have[@]}" >/dev/null
 oblio-next on < <(yes) >/tmp/on.log 2>&1 || { tail -20 /tmp/on.log; exit 1; }
-sudo -E apt-get -qq -y --no-install-recommends install firefox-esr >/dev/null
 sudo mkdir -p /etc/systemd/system/getty@tty1.service.d ~/.config/fish/conf.d
 sudo chown -R "$USER:" ~/.config
 sudo tee /etc/systemd/system/getty@tty1.service.d/live.conf >/dev/null <<'U'
