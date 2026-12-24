@@ -93,7 +93,8 @@ and `ö`), `luks` (encrypted, Romanian keyboard), `fr` (French keyboard and lang
   other Qt 6 apps can, Firefox can't.
 - Code that doesn't build never gets there. A program that stops right after it starts gives way to the last one that worked.
 - `oblio-session` holds the desktop together, so a new one waits until you log out.
-- After a new compositor, windows are back, but not in their places.
+- After a new compositor, the windows that come back are where they were. Several windows of one app with the same title can
+  trade places.
 
 Typical round after changing oblio-core:
 ```
